@@ -227,11 +227,11 @@ function ShiftSignupsTab() {
         <StepHeader num={2} color="brand" title="Share the Volunteer Link" subtitle="One link and QR code per event" />
         <div className="ml-14 space-y-4 text-[15px] text-gray-700 leading-relaxed">
           <p>
-            Once an event has shifts, its <strong>Shifts</strong> tab shows a <strong>Volunteer signup link</strong> and
+            Once an event has shifts, its <strong>Volunteer Shifts</strong> tab shows a <strong>Volunteer signup link</strong> and
             a printable QR code. The link opens a page listing just that event&apos;s shifts, with open spots and waitlists.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <IconCard color="blue" title="Volunteer Link" description="Copy it from the event's Shifts tab or Overview and send it to your volunteers" icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />} />
+            <IconCard color="blue" title="Volunteer Link" description="Copy it from the event's Volunteer Shifts tab or Overview and send it to your volunteers" icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />} />
             <IconCard color="green" title="Live Availability" description="Spot counts update as volunteers sign up" icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />} />
           </div>
           <TipBox>The waiver link is for everyone attending. The volunteer link is for helpers. Anyone who signs the waiver also gets a &quot;Pick a Volunteer Shift&quot; button on the thank-you screen.</TipBox>

@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import VolunteerTimeClock from "@/components/VolunteerTimeClock";
-import { nowFloating, formatEventDate } from "@/lib/dates";
+import VolunteerPageNotice from "@/components/VolunteerPageNotice";
+import { nowFloating } from "@/lib/dates";
+import { eventVolunteerPath, withQueryParam } from "@/lib/event-links";
 
 export const dynamic = "force-dynamic";
 
@@ -10,10 +12,10 @@ export default async function VolunteerPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ event?: string; tab?: string; link?: string }>;
+  searchParams: Promise<{ event?: string; tab?: string; link?: string; signed?: string }>;
 }) {
   const { orgSlug } = await params;
-  const { event: eventSlug, tab, link } = await searchParams;
+  const { event: eventSlug, tab, link, signed } = await searchParams;
 
   const org = await prisma.organization.findUnique({
     where: { slug: orgSlug },
@@ -21,19 +23,24 @@ export default async function VolunteerPage({
   });
   if (!org) notFound();
 
-  // Optional: focus on one event (from the event's volunteer link).
-  const focusEvent = eventSlug
-    ? await prisma.event.findUnique({
-        where: { orgId_slug: { orgId: org.id, slug: eventSlug } },
-        select: { id: true, slug: true, name: true, date: true, endDate: true, location: true },
-      })
-    : null;
+  // Older links focused one event with ?event=; that's now the event's own page.
+  // (The time clock is org-wide, so ?tab=clock stays here.)
+  if (eventSlug && tab !== "clock") {
+    const event = await prisma.event.findUnique({
+      where: { orgId_slug: { orgId: org.id, slug: eventSlug } },
+      select: { slug: true },
+    });
+    if (event) {
+      let target = eventVolunteerPath(org.slug, event.slug);
+      if (tab) target = withQueryParam(target, "tab", tab);
+      if (link) target = withQueryParam(target, "link", link);
+      redirect(target);
+    }
+  }
 
-  // Where to send someone who needs a waiver: the focused event, else the
-  // soonest upcoming event (not merely the most recently created one).
+  // Where to send someone who needs a waiver: the soonest upcoming event (not merely the most recently created one).
   const now = nowFloating(org.timezone);
   const waiverEvent =
-    focusEvent ??
     (await prisma.event.findFirst({
       where: { orgId: org.id, OR: [{ endDate: { gte: now } }, { endDate: null, date: { gte: now } }] },
       orderBy: { date: "asc" },
@@ -48,34 +55,17 @@ export default async function VolunteerPage({
       <div className="bg-brand-dark text-white py-8">
         <div className="max-w-2xl mx-auto px-4 text-center">
           <h1 className="text-3xl font-bold">{org.name}</h1>
-          {focusEvent ? (
-            <>
-              <p className="text-white/90 mt-2 text-lg">Volunteer for {focusEvent.name}</p>
-              {focusEvent.date && (
-                <p className="text-white/60 text-sm mt-1">
-                  {formatEventDate(focusEvent.date, focusEvent.endDate)}
-                  {focusEvent.location ? ` · ${focusEvent.location}` : ""}
-                </p>
-              )}
-            </>
-          ) : (
-            <p className="text-white/70 mt-2">Volunteer Shifts &amp; Hours</p>
-          )}
+          <p className="text-white/70 mt-2">Volunteer Shifts &amp; Hours</p>
         </div>
       </div>
       <div className="max-w-2xl mx-auto px-4 py-8">
-        {link === "expired" && (
-          <div role="status" className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">
-            That email link has expired. Enter your email below and we&apos;ll send you a new code.
-          </div>
-        )}
+        <VolunteerPageNotice link={link} signed={signed} />
         <VolunteerTimeClock
           orgId={org.id}
           orgSlug={org.slug}
           orgName={org.name}
-          latestEventSlug={waiverEvent?.slug}
-          focusEventId={focusEvent?.id}
-          focusEventName={focusEvent?.name}
+          waiverEventSlug={waiverEvent?.slug}
+          returnPath={`/volunteer/${org.slug}`}
           initialTab={initialTab}
         />
       </div>

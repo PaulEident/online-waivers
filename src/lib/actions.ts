@@ -3,6 +3,7 @@
 import { prisma } from "./prisma";
 import { auth } from "./auth";
 import { redirect } from "next/navigation";
+import { safeReturnPath, withQueryParam } from "./event-links";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import bcrypt from "bcryptjs";
@@ -592,6 +593,8 @@ interface WaiverInput {
   /** Ignored: the signed text is rendered on the server (see renderWaiverTemplate). */
   waiverContentSnapshot?: string;
   turnstileToken?: string;
+  /** Same-site path to return to after signing; anything else is ignored. */
+  next?: string;
   /** RSVP arrival slot "YYYY-MM-DDTHH:MM" (floating), when the event offers them. */
   arrivalTime?: string | null;
   mailchimpOptIn: boolean;
@@ -783,6 +786,8 @@ export async function submitWaiver(data: WaiverInput) {
     }
   }
 
+  const returnPath = safeReturnPath(data.next);
+  if (returnPath) redirect(withQueryParam(returnPath, "signed", "1"));
   redirect(`/thank-you?r=${encodeURIComponent(createReceiptToken(createdWaiver.id))}`);
 }
 

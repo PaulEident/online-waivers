@@ -15,6 +15,7 @@ import DuplicateEventForm from "@/components/DuplicateEventForm";
 import RsvpSummaryCard from "@/components/RsvpSummaryCard";
 import { getRsvpSummary } from "@/lib/rsvp-summary";
 import { nowFloating } from "@/lib/dates";
+import { eventVolunteerPath, eventWaiverPath } from "@/lib/event-links";
 
 export const dynamic = "force-dynamic";
 
@@ -40,11 +41,12 @@ export default async function EventDetailPage({
   const protocol = host.startsWith("localhost") ? "http" : "https";
   const baseUrl = `${protocol}://${host}`;
 
-  const waiverPath = `/events/${org.slug}/${event.slug}`;
+  const waiverPath = eventWaiverPath(org.slug, event.slug);
   const shortPath = `/e/${event.shortCode}`;
   const waiverUrl = `${baseUrl}${waiverPath}`;
   const shortUrl = `${baseUrl}${shortPath}`;
-  const volunteerPath = `/volunteer/${org.slug}?event=${encodeURIComponent(event.slug)}`;
+  const volunteerPath = eventVolunteerPath(org.slug, event.slug);
+  const volunteerUrl = `${baseUrl}${volunteerPath}`;
   const volunteerShortUrl = `${baseUrl}/e/${event.shortCode}/volunteer`;
   const shiftCount = shifts.length;
   const rsvpSummary = await getRsvpSummary({ id: event.id, date: event.date, endDate: event.endDate, timezone: org.timezone });
@@ -70,24 +72,29 @@ export default async function EventDetailPage({
                 {/* Shareable Links */}
                 <div className="bg-white rounded-lg shadow p-6">
                   <h2 className="text-lg font-bold text-gray-900 mb-3">Shareable Links</h2>
-                  <div className="space-y-3">
-                    <CopyableUrl label="Waiver (full URL)" url={waiverUrl} />
-                    <CopyableUrl label="Waiver (short URL)" url={shortUrl} />
-                    {shiftCount > 0 && (
-                      <CopyableUrl label="Volunteer shift signup" url={volunteerShortUrl} />
-                    )}
+                  <h3 className="text-sm font-semibold text-gray-900">Waiver link (everyone attending)</h3>
+                  <div className="space-y-3 mt-2">
+                    <CopyableUrl label="Waiver full URL" url={waiverUrl} />
+                    <CopyableUrl label="Waiver short URL" url={shortUrl} />
                   </div>
+                  <h3 className="text-sm font-semibold text-gray-900 mt-5">Volunteer signup link (people helping out)</h3>
                   {shiftCount > 0 ? (
-                    <p className="text-xs text-gray-500 mt-2">
-                      Share the volunteer link with people helping run the event. They sign the waiver (if they
-                      haven&apos;t), confirm their email, and pick shifts. Participants only need the waiver link.
-                    </p>
+                    <>
+                      <div className="space-y-3 mt-2">
+                        <CopyableUrl label="Volunteer signup full URL" url={volunteerUrl} />
+                        <CopyableUrl label="Volunteer signup short URL" url={volunteerShortUrl} />
+                      </div>
+                      <p className="text-xs text-gray-500 mt-2">
+                        Volunteers sign the waiver (if they haven&apos;t), confirm their email, and pick shifts for this
+                        event.
+                      </p>
+                    </>
                   ) : (
-                    <p className="text-xs text-gray-500 mt-2">
-                      Need volunteers? Add shifts on the Shifts tab and a volunteer signup link will appear here.
+                    <p className="text-xs text-gray-500 mt-1">
+                      Need volunteers? Add shifts on the Volunteer Shifts tab and the signup link will appear here.
                     </p>
                   )}
-                  <div className="mt-3 flex gap-3">
+                  <div className="mt-5 flex flex-wrap gap-3">
                     <Link
                       href={waiverPath}
                       className="text-sm text-brand hover:text-brand-hover underline"
@@ -148,12 +155,15 @@ export default async function EventDetailPage({
               <div className="space-y-6">
               {shiftCount > 0 ? (
                 <div className="bg-white rounded-lg shadow p-6 border-l-4 border-l-brand">
-                  <h2 className="text-lg font-bold text-gray-900 mb-1">Share with volunteers</h2>
+                  <h2 className="text-lg font-bold text-gray-900 mb-1">Volunteer signup link</h2>
                   <p className="text-sm text-gray-600 mb-3">
                     Send this link (or print the QR code) so volunteers can pick a shift. If they haven&apos;t signed the
                     waiver yet, they&apos;ll be asked to first.
                   </p>
-                  <CopyableUrl label="Volunteer signup link" url={volunteerShortUrl} />
+                  <div className="space-y-3">
+                    <CopyableUrl label="Full URL" url={volunteerUrl} />
+                    <CopyableUrl label="Short URL" url={volunteerShortUrl} />
+                  </div>
                   <div className="mt-3 flex gap-4">
                     <Link href={volunteerPath} target="_blank" className="text-sm text-brand hover:text-brand-hover underline">
                       Preview volunteer page

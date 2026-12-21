@@ -1,6 +1,7 @@
 import { Resend } from "resend";
 import { escapeHtml as esc } from "./sanitize";
 import { createVolunteerToken } from "./volunteer-session";
+import { eventVolunteerPath } from "./event-links";
 import { buildIcsEvent } from "./ics";
 
 const resend = new Resend(process.env.RESEND_API_KEY || "re_placeholder");
@@ -48,12 +49,14 @@ function getBaseUrl(): string {
 }
 
 /**
- * Link to an org's volunteer page that also signs the recipient in (the link
- * itself proves they own the inbox). Valid for 30 days.
+ * Link to a volunteer page (the org's, or one event's when `eventSlug` is given)
+ * that also signs the recipient in (the link itself proves they own the inbox).
+ * Valid for 30 days.
  */
-export function volunteerPortalUrl(orgSlug: string, email: string, query: string = ""): string {
+export function volunteerPortalUrl(orgSlug: string, email: string, query: string = "", eventSlug?: string): string {
+  const page = eventSlug ? eventVolunteerPath(orgSlug, eventSlug) : `/volunteer/${orgSlug}`;
   const token = createVolunteerToken(email, 30 * 86400);
-  return `${getBaseUrl()}/v/auth?t=${encodeURIComponent(token)}&next=${encodeURIComponent(`/volunteer/${orgSlug}${query}`)}`;
+  return `${getBaseUrl()}/v/auth?t=${encodeURIComponent(token)}&next=${encodeURIComponent(`${page}${query}`)}`;
 }
 
 export async function sendVolunteerCodeEmail(email: string, code: string, orgName?: string) {
@@ -270,7 +273,7 @@ export async function sendShiftSignupSummaryEmail(opts: {
   const { confirmed, waitlisted } = opts;
   if (confirmed.length + waitlisted.length === 0) return;
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
-  const manageUrl = volunteerPortalUrl(opts.orgSlug, opts.email, "?tab=shifts");
+  const manageUrl = volunteerPortalUrl(opts.orgSlug, opts.email, "?tab=shifts", opts.eventSlug);
   const when = formatSlotTime(opts.slotStart, opts.slotEnd);
   const allWaitlisted = confirmed.length === 0;
   const subject = allWaitlisted
@@ -296,7 +299,7 @@ export async function sendShiftSignupSummaryEmail(opts: {
                 `Volunteer shift for ${opts.orgName}.`,
                 `Who: ${listNames(confirmed)}`,
                 opts.shiftDescription || "",
-                `Manage your shifts: ${getBaseUrl()}/volunteer/${opts.orgSlug}?tab=shifts`,
+                `Manage your shifts: ${getBaseUrl()}${eventVolunteerPath(opts.orgSlug, opts.eventSlug)}?tab=shifts`,
               ].filter(Boolean).join("\n"),
               location: opts.location,
               start: opts.slotStart,
@@ -353,9 +356,10 @@ export async function sendWaitlistPromotionEmail(
   orgName: string,
   slotStart: Date,
   slotEnd: Date,
-  orgSlug: string
+  orgSlug: string,
+  eventSlug: string
 ) {
-  const volunteerUrl = volunteerPortalUrl(orgSlug, email);
+  const volunteerUrl = volunteerPortalUrl(orgSlug, email, "?tab=shifts", eventSlug);
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
 
   await resend.emails.send({
@@ -394,9 +398,10 @@ export async function sendShiftCancellationEmail(
   orgName: string,
   slotStart: Date,
   slotEnd: Date,
-  orgSlug: string
+  orgSlug: string,
+  eventSlug: string
 ) {
-  const volunteerUrl = volunteerPortalUrl(orgSlug, email);
+  const volunteerUrl = volunteerPortalUrl(orgSlug, email, "", eventSlug);
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
 
   await resend.emails.send({

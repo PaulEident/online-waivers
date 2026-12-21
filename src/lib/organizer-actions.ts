@@ -145,7 +145,8 @@ export async function adminRemoveSignup(signupId: string, notify: boolean = true
         slot.shift.event.org.name,
         slot.startTime,
         slot.endTime,
-        slot.shift.event.org.slug
+        slot.shift.event.org.slug,
+        slot.shift.event.slug
       );
     } catch (e) {
       console.error("Removal email error:", e);

@@ -17,7 +17,7 @@ export async function emailPromoted(slotId: string, promoted: { volunteerEmail: 
   if (promoted.length === 0) return;
   const slot = await prisma.volunteerSlot.findUnique({
     where: { id: slotId },
-    include: { shift: { include: { event: { select: { name: true, org: { select: { name: true, slug: true } } } } } } },
+    include: { shift: { include: { event: { select: { name: true, slug: true, org: { select: { name: true, slug: true } } } } } } },
   });
   if (!slot) return;
   for (const p of promoted) {
@@ -30,7 +30,8 @@ export async function emailPromoted(slotId: string, promoted: { volunteerEmail: 
         slot.shift.event.org.name,
         slot.startTime,
         slot.endTime,
-        slot.shift.event.org.slug
+        slot.shift.event.org.slug,
+        slot.shift.event.slug
       );
     } catch (e) {
       console.error("Waitlist promotion email error:", e);
