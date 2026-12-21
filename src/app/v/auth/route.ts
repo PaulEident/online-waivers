@@ -6,7 +6,7 @@ import { VOLUNTEER_COOKIE, createVolunteerToken, verifyVolunteerToken } from "@/
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get("t");
   const nextParam = req.nextUrl.searchParams.get("next") || "/";
-  const next = /^\/(volunteer|events)\/[A-Za-z0-9/_-]*$/.test(nextParam) ? nextParam : "/";
+  const next = /^\/(volunteer|events)\/[A-Za-z0-9/_-]*(\?[A-Za-z0-9=&_%.-]*)?$/.test(nextParam) ? nextParam : "/";
 
   const email = verifyVolunteerToken(token);
   const res = NextResponse.redirect(new URL(email ? next : `${next}${next.includes("?") ? "&" : "?"}link=expired`, req.url));

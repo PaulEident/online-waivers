@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { NextRequest } from "next/server";
+import { shortLinkNotFound } from "@/lib/short-link-404";
 
 export async function GET(
   request: NextRequest,
@@ -13,9 +14,7 @@ export async function GET(
     include: { org: true },
   });
 
-  if (!event) {
-    return new Response("Event not found", { status: 404 });
-  }
+  if (!event) return shortLinkNotFound(shortCode);
 
   redirect(`/events/${event.org.slug}/${event.slug}`);
 }

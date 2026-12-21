@@ -1,6 +1,7 @@
 import { Resend } from "resend";
 import { escapeHtml as esc } from "./sanitize";
 import { createVolunteerToken } from "./volunteer-session";
+import { buildIcsEvent } from "./ics";
 
 const resend = new Resend(process.env.RESEND_API_KEY || "re_placeholder");
 
@@ -50,9 +51,9 @@ function getBaseUrl(): string {
  * Link to an org's volunteer page that also signs the recipient in (the link
  * itself proves they own the inbox). Valid for 30 days.
  */
-export function volunteerPortalUrl(orgSlug: string, email: string): string {
+export function volunteerPortalUrl(orgSlug: string, email: string, query: string = ""): string {
   const token = createVolunteerToken(email, 30 * 86400);
-  return `${getBaseUrl()}/v/auth?t=${encodeURIComponent(token)}&next=${encodeURIComponent(`/volunteer/${orgSlug}`)}`;
+  return `${getBaseUrl()}/v/auth?t=${encodeURIComponent(token)}&next=${encodeURIComponent(`/volunteer/${orgSlug}${query}`)}`;
 }
 
 export async function sendVolunteerCodeEmail(email: string, code: string, orgName?: string) {
@@ -239,86 +240,106 @@ function formatSlotTime(start: Date, end: Date): string {
   return `${dateStr}, ${startTime} — ${endTime}`;
 }
 
-export async function sendShiftSignupConfirmationEmail(
-  email: string,
-  volunteerName: string,
-  shiftTitle: string,
-  eventName: string,
-  orgName: string,
-  slotStart: Date,
-  slotEnd: Date,
-  orgSlug: string
-) {
-  const volunteerUrl = volunteerPortalUrl(orgSlug, email);
+function listNames(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * One email per signup action, naming who is confirmed and who is
+ * waitlisted, with the location, a calendar invite for confirmed spots, and a
+ * signed link to manage/cancel shifts.
+ */
+export async function sendShiftSignupSummaryEmail(opts: {
+  email: string;
+  signerName: string;
+  confirmed: string[];
+  waitlisted: string[];
+  shiftTitle: string;
+  shiftDescription?: string | null;
+  eventName: string;
+  eventSlug: string;
+  location?: string | null;
+  orgName: string;
+  orgSlug: string;
+  timezone: string;
+  slotId: string;
+  slotStart: Date;
+  slotEnd: Date;
+}) {
+  const { confirmed, waitlisted } = opts;
+  if (confirmed.length + waitlisted.length === 0) return;
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
+  const manageUrl = volunteerPortalUrl(opts.orgSlug, opts.email, "?tab=shifts");
+  const when = formatSlotTime(opts.slotStart, opts.slotEnd);
+  const allWaitlisted = confirmed.length === 0;
+  const subject = allWaitlisted
+    ? `Waitlisted: ${opts.shiftTitle} — ${opts.eventName}`
+    : `Shift confirmed: ${opts.shiftTitle} — ${opts.eventName}`;
+
+  const confirmedLine = confirmed.length
+    ? `<p style="color: #166534; font-size: 15px; margin: 0 0 8px 0;"><strong>Confirmed:</strong> ${esc(listNames(confirmed))}</p>`
+    : "";
+  const waitlistLine = waitlisted.length
+    ? `<p style="color: #9A3412; font-size: 15px; margin: 0 0 8px 0;"><strong>Waitlisted:</strong> ${esc(listNames(waitlisted))} — we'll email you if a spot opens.</p>`
+    : "";
+
+  const attachments = confirmed.length
+    ? [
+        {
+          filename: "volunteer-shift.ics",
+          content: Buffer.from(
+            buildIcsEvent({
+              uid: `slot-${opts.slotId}-${opts.email}`,
+              title: `${opts.shiftTitle} — ${opts.eventName}`,
+              description: [
+                `Volunteer shift for ${opts.orgName}.`,
+                `Who: ${listNames(confirmed)}`,
+                opts.shiftDescription || "",
+                `Manage your shifts: ${getBaseUrl()}/volunteer/${opts.orgSlug}?tab=shifts`,
+              ].filter(Boolean).join("\n"),
+              location: opts.location,
+              start: opts.slotStart,
+              end: opts.slotEnd,
+              timezone: opts.timezone,
+            })
+          ).toString("base64"),
+        },
+      ]
+    : undefined;
 
   await resend.emails.send({
     from: `Volntir <${fromEmail}>`,
-    to: email,
-    subject: `Shift confirmed: ${shiftTitle} — ${eventName}`,
+    to: opts.email,
+    subject,
+    attachments,
     html: `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 40px 20px;">
-        <div style="text-align: center; margin-bottom: 32px;">
-          <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">You're Confirmed!</h1>
+        <div style="text-align: center; margin-bottom: 24px;">
+          <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">${allWaitlisted ? "You're on the Waitlist" : "You're Confirmed!"}</h1>
         </div>
         <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          Hi ${esc(volunteerName)}, you're signed up for a shift at <strong>${esc(eventName)}</strong> hosted by <strong>${esc(orgName)}</strong>.
+          Hi ${esc(opts.signerName)}, thanks for volunteering at <strong>${esc(opts.eventName)}</strong> with <strong>${esc(opts.orgName)}</strong>.
         </p>
         <div style="background-color: #F3F4F6; border-radius: 8px; padding: 16px; margin: 24px 0;">
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Shift</p>
-          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${esc(shiftTitle)}</p>
+          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${esc(opts.shiftTitle)}</p>
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">When</p>
-          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0;">${formatSlotTime(slotStart, slotEnd)}</p>
+          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${when}</p>
+          ${opts.location ? `<p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Where</p>
+          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${esc(opts.location)}</p>` : ""}
+          ${confirmedLine}
+          ${waitlistLine}
         </div>
+        ${confirmed.length ? `<p style="color: #6B7280; font-size: 13px; line-height: 1.5;">A calendar invite is attached.</p>` : ""}
         <div style="text-align: center; margin: 32px 0;">
-          <a href="${volunteerUrl}" style="display: inline-block; background-color: #ea580c; color: white; font-weight: 600; font-size: 15px; padding: 12px 32px; border-radius: 8px; text-decoration: none;">
-            View My Shifts
+          <a href="${manageUrl}" style="display: inline-block; background-color: #ea580c; color: white; font-weight: 600; font-size: 15px; padding: 12px 32px; border-radius: 8px; text-decoration: none;">
+            View or Cancel My Shifts
           </a>
         </div>
         <p style="color: #9CA3AF; font-size: 13px; line-height: 1.5;">
-          You can manage your shifts at any time by visiting the volunteer page.
+          Can't make it? Please cancel so someone on the waitlist can take your spot.
         </p>
-      </div>
-    `,
-  });
-}
-
-export async function sendWaitlistNotificationEmail(
-  email: string,
-  volunteerName: string,
-  shiftTitle: string,
-  eventName: string,
-  orgName: string,
-  slotStart: Date,
-  slotEnd: Date,
-  orgSlug: string
-) {
-  const volunteerUrl = volunteerPortalUrl(orgSlug, email);
-  const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
-
-  await resend.emails.send({
-    from: `Volntir <${fromEmail}>`,
-    to: email,
-    subject: `Waitlisted: ${shiftTitle} — ${eventName}`,
-    html: `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 40px 20px;">
-        <div style="text-align: center; margin-bottom: 32px;">
-          <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">You're on the Waitlist</h1>
-        </div>
-        <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          Hi ${esc(volunteerName)}, the shift is currently full, but you've been added to the waitlist for <strong>${esc(eventName)}</strong> hosted by <strong>${esc(orgName)}</strong>. We'll notify you if a spot opens up.
-        </p>
-        <div style="background-color: #FFF7ED; border: 1px solid #FFEDD5; border-radius: 8px; padding: 16px; margin: 24px 0;">
-          <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Shift</p>
-          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${esc(shiftTitle)}</p>
-          <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">When</p>
-          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0;">${formatSlotTime(slotStart, slotEnd)}</p>
-        </div>
-        <div style="text-align: center; margin: 32px 0;">
-          <a href="${volunteerUrl}" style="display: inline-block; background-color: #ea580c; color: white; font-weight: 600; font-size: 15px; padding: 12px 32px; border-radius: 8px; text-decoration: none;">
-            View My Shifts
-          </a>
-        </div>
       </div>
     `,
   });
@@ -419,7 +440,7 @@ export async function sendWaiverConfirmationEmail(
 ) {
   const baseUrl = getBaseUrl();
   const dashboardUrl = `${baseUrl}/dashboard`;
-  const signupUrl = `${baseUrl}/auth/signup`;
+  const signupUrl = `${baseUrl}/auth/participant/signup`;
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
 
   const familyLine = familyMemberCount > 0

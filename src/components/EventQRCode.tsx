@@ -6,13 +6,16 @@ import QRCode from "qrcode";
 interface EventQRCodeProps {
   shortCode: string;
   eventName: string;
+  /** "waiver" (default) or "volunteer" (links to the event's shift signup). */
+  variant?: "waiver" | "volunteer";
 }
 
-export default function EventQRCode({ shortCode, eventName }: EventQRCodeProps) {
+export default function EventQRCode({ shortCode, eventName, variant = "waiver" }: EventQRCodeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [baseUrl, setBaseUrl] = useState("");
 
-  const shortUrl = `/e/${shortCode}`;
+  const shortUrl = variant === "volunteer" ? `/e/${shortCode}/volunteer` : `/e/${shortCode}`;
+  const scanLabel = variant === "volunteer" ? "Scan to Volunteer" : "Scan to Sign Waiver";
 
   useEffect(() => {
     setBaseUrl(`${window.location.origin}`);
@@ -52,7 +55,7 @@ export default function EventQRCode({ shortCode, eventName }: EventQRCodeProps) 
       ctx.fillStyle = "#1F2937";
       ctx.font = "bold 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("Scan to Sign Waiver", width / 2, 355);
+      ctx.fillText(scanLabel, width / 2, 355);
 
       // Event name
       ctx.fillStyle = "#EA580C";
@@ -89,21 +92,23 @@ export default function EventQRCode({ shortCode, eventName }: EventQRCodeProps) 
       ctx.font = "11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
       ctx.fillText("volntir.com", width / 2, 490);
     });
-  }, [baseUrl, shortUrl, eventName]);
+  }, [baseUrl, shortUrl, eventName, scanLabel]);
 
   function downloadQR() {
     if (!canvasRef.current) return;
     const link = document.createElement("a");
-    link.download = `volntir-qr-${shortCode.toLowerCase()}.png`;
+    link.download = `volntir-${variant === "volunteer" ? "volunteer-" : ""}qr-${shortCode.toLowerCase()}.png`;
     link.href = canvasRef.current.toDataURL("image/png");
     link.click();
   }
 
   return (
     <div className="bg-white rounded-lg shadow p-6">
-      <h2 className="text-lg font-bold text-gray-900 mb-1">QR Code</h2>
+      <h2 className="text-lg font-bold text-gray-900 mb-1">{variant === "volunteer" ? "Volunteer Signup QR Code" : "QR Code"}</h2>
       <p className="text-sm text-gray-500 mb-4">
-        Download and print this QR code so attendees can scan it to sign the waiver.
+        {variant === "volunteer"
+          ? "Print this for flyers or a sign-up table. Volunteers scan it to pick a shift for this event."
+          : "Download and print this QR code so attendees can scan it to sign the waiver."}
       </p>
 
       <div className="flex flex-col items-center">

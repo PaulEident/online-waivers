@@ -1,10 +1,16 @@
 import { requireAuth, getUserWaivers, getUserOrgs } from "@/lib/actions";
 import { getVolunteerDashboard } from "@/lib/volunteer-actions";
 import { prisma } from "@/lib/prisma";
+import { getVerifiedVolunteerEmail } from "@/lib/volunteer-session";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
+
+/** Slot times are floating; a day of slack covers every US zone without per-org lookups. */
+function upcomingCutoff() {
+  return new Date(Date.now() - 86400000);
+}
 
 export default async function DashboardPage() {
   const user = await requireAuth();
@@ -21,6 +27,34 @@ export default async function DashboardPage() {
   const orgs = await getUserOrgs();
   const volunteerData = await getVolunteerDashboard();
   const openSessions = volunteerData.logs.filter((l) => !l.clockOut && l.status === "PENDING");
+
+  // Upcoming shifts for this person (only when their email is verified, so an
+  // unverified account can't see someone else's signups).
+  const verifiedEmail = await getVerifiedVolunteerEmail();
+  const upcomingSignups = verifiedEmail
+    ? await prisma.volunteerSlotSignup.findMany({
+        where: {
+          volunteerEmail: verifiedEmail,
+          status: { in: ["CONFIRMED", "WAITLISTED"] },
+          // Floating times: a day of slack covers every US zone without needing each org's zone here.
+          slot: { endTime: { gt: upcomingCutoff() } },
+        },
+        include: {
+          slot: {
+            select: {
+              startTime: true,
+              endTime: true,
+              shift: { select: { title: true, event: { select: { name: true, org: { select: { name: true, slug: true } } } } } },
+            },
+          },
+        },
+        orderBy: { slot: { startTime: "asc" } },
+        take: 10,
+      })
+    : [];
+  const showOrgCard = orgs.length > 0 || user.role === "SUPER_ADMIN";
+  const fmtSlot = (d: Date) =>
+    d.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" });
   const totalVolunteerHours = waivers
     .filter((w) => w.isVolunteer)
     .reduce((sum, w) => sum + (w.verifiedHours ? Number(w.verifiedHours) : w.volunteerHours ? Number(w.volunteerHours) : 0), 0);
@@ -41,7 +75,36 @@ export default async function DashboardPage() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-4">
+        {/* Upcoming volunteer shifts */}
+        {upcomingSignups.length > 0 && (
+          <div className="bg-white rounded-xl border border-gray-200/80 shadow-sm p-5 border-l-4 border-l-accent">
+            <h2 className="text-base font-bold text-gray-900 mb-3">Your Upcoming Shifts</h2>
+            <ul className="divide-y divide-gray-100">
+              {upcomingSignups.map((su) => (
+                <li key={su.id} className="py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                  <div>
+                    <p className="text-sm font-medium text-gray-900">
+                      {su.slot.shift.title}
+                      {su.familyMemberName && <span className="text-gray-500 font-normal"> · {su.familyMemberName}</span>}
+                      {su.status === "WAITLISTED" && (
+                        <span className="ml-2 text-xs text-amber-700 bg-amber-50 px-2 py-0.5 rounded">Waitlist #{su.waitlistPosition}</span>
+                      )}
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      {su.slot.shift.event.name} · {fmtSlot(su.slot.startTime)}
+                    </p>
+                  </div>
+                  <Link href={`/volunteer/${su.slot.shift.event.org.slug}?tab=shifts`} className="text-xs text-brand hover:text-brand-hover font-medium">
+                    Manage
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {/* Admin Links */}
+        {showOrgCard ? (
         <div className="bg-white rounded-xl border border-gray-200/80 shadow-sm p-5 border-l-4 border-l-brand">
           <div className="flex items-center gap-2 mb-4">
             <svg className="w-5 h-5 text-brand" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -85,6 +148,15 @@ export default async function DashboardPage() {
             </Link>
           </div>
         </div>
+        ) : (
+          <p className="text-sm text-gray-500">
+            Organizing events?{" "}
+            <Link href="/dashboard/new-org" className="text-brand hover:text-brand-hover underline">
+              Create an organization
+            </Link>{" "}
+            to collect waivers and schedule volunteers.
+          </p>
+        )}
 
         {/* Volunteer Hours Summary */}
         {(waivers.some((w) => w.isVolunteer) || volunteerData.logs.length > 0) && (

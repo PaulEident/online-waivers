@@ -74,11 +74,12 @@ export default function FamilyMembers({ members, onChange }: FamilyMembersProps)
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs text-gray-500 mb-1">
+              <label htmlFor={`fm-${index}-firstName`} className="block text-xs text-gray-500 mb-1">
                 First Name <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
+                id={`fm-${index}-firstName`}
                 value={member.firstName}
                 onChange={(e) => updateMember(index, "firstName", e.target.value)}
                 required
@@ -87,11 +88,12 @@ export default function FamilyMembers({ members, onChange }: FamilyMembersProps)
               />
             </div>
             <div>
-              <label className="block text-xs text-gray-500 mb-1">
+              <label htmlFor={`fm-${index}-lastName`} className="block text-xs text-gray-500 mb-1">
                 Last Name <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
+                id={`fm-${index}-lastName`}
                 value={member.lastName}
                 onChange={(e) => updateMember(index, "lastName", e.target.value)}
                 required
@@ -100,11 +102,12 @@ export default function FamilyMembers({ members, onChange }: FamilyMembersProps)
               />
             </div>
             <div>
-              <label className="block text-xs text-gray-500 mb-1">
+              <label htmlFor={`fm-${index}-age`} className="block text-xs text-gray-500 mb-1">
                 Age <span className="text-red-500">*</span>
               </label>
               <input
                 type="number"
+                id={`fm-${index}-age`}
                 value={member.age}
                 onChange={(e) => updateMember(index, "age", e.target.value)}
                 required
@@ -117,10 +120,11 @@ export default function FamilyMembers({ members, onChange }: FamilyMembersProps)
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-gray-500 mb-1">
+              <label htmlFor={`fm-${index}-relationship`} className="block text-xs text-gray-500 mb-1">
                 Your Relationship <span className="text-red-500">*</span>
               </label>
               <select
+                id={`fm-${index}-relationship`}
                 value={member.relationship}
                 onChange={(e) => updateMember(index, "relationship", e.target.value)}
                 required
@@ -133,12 +137,13 @@ export default function FamilyMembers({ members, onChange }: FamilyMembersProps)
             </div>
             {member.relationship === "Other" && (
               <div>
-                <label className="block text-xs text-gray-500 mb-1">
+                <label htmlFor={`fm-${index}-relationshipOther`} className="block text-xs text-gray-500 mb-1">
                   Specify Relationship <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
-                  value={member.relationshipOther}
+                  id={`fm-${index}-relationshipOther`}
+                value={member.relationshipOther}
                   onChange={(e) => updateMember(index, "relationshipOther", e.target.value)}
                   required
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-brand focus:border-brand"
