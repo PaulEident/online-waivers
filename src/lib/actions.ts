@@ -9,6 +9,7 @@ import bcrypt from "bcryptjs";
 import { verifyTurnstile } from "./turnstile";
 import { sanitizeHtml } from "./sanitize";
 import { renderWaiverTemplate } from "./waiver-render";
+import { parseFloating, floatingToInstant, isValidTimeZone } from "./dates";
 import { rateLimit, clientIp } from "./rate-limit";
 import crypto from "crypto";
 import { sendPasswordResetEmail, sendWaiverConfirmationEmail, subscribeToResendAudience } from "./email";
@@ -226,13 +227,17 @@ export async function toggleMailchimp(orgId: string, enabled: boolean) {
   return { success: true };
 }
 
-export async function updateOrganization(orgId: string, data: { name?: string; waiverTemplate?: string }) {
+export async function updateOrganization(orgId: string, data: { name?: string; waiverTemplate?: string; timezone?: string }) {
   await requireOrgAccess(orgId);
 
   // Explicit allowlist: server actions accept arbitrary JSON from the browser,
   // so never spread client data into a Prisma update (it would allow writing
   // relations like `events: { connect: ... }` or super-admin-only flags).
-  const update: { name?: string; waiverTemplate?: string } = {};
+  const update: { name?: string; waiverTemplate?: string; timezone?: string } = {};
+  if (typeof data?.timezone === "string") {
+    if (!isValidTimeZone(data.timezone)) return { error: "Unknown time zone" };
+    update.timezone = data.timezone;
+  }
   if (typeof data?.name === "string") {
     const name = data.name.trim();
     if (!name || name.length > 200) return { error: "Organization name must be 1–200 characters" };
@@ -356,8 +361,8 @@ export async function createEvent(orgId: string, data: {
       name: data.name,
       slug,
       shortCode,
-      date: data.date ? new Date(data.date) : null,
-      endDate: data.endDate ? new Date(data.endDate) : null,
+      date: data.date ? parseFloating(data.date) : null,
+      endDate: data.endDate ? parseFloating(data.endDate) : null,
       location: data.location || null,
       description: data.description || null,
       waiverTemplate: org?.waiverTemplate || "",
@@ -384,8 +389,8 @@ export async function updateEvent(eventId: string, data: {
     where: { id: eventId },
     data: {
       ...(data.name !== undefined && { name: data.name }),
-      ...(data.date !== undefined && { date: data.date ? new Date(data.date) : null }),
-      ...(data.endDate !== undefined && { endDate: data.endDate ? new Date(data.endDate) : null }),
+      ...(data.date !== undefined && { date: data.date ? parseFloating(data.date) : null }),
+      ...(data.endDate !== undefined && { endDate: data.endDate ? parseFloating(data.endDate) : null }),
       ...(data.location !== undefined && { location: data.location }),
       ...(data.description !== undefined && { description: data.description }),
     },
@@ -592,8 +597,8 @@ export async function submitWaiver(data: WaiverInput) {
   }
 
   // Check for existing waiver by email (prevents duplicates for guests and authenticated users)
-  const existingByEmail = await prisma.waiver.findUnique({
-    where: { email_eventId: { email: data.email, eventId: data.eventId } },
+  const existingByEmail = await prisma.waiver.findFirst({
+    where: { eventId: data.eventId, email: { equals: data.email, mode: "insensitive" } },
   });
   if (existingByEmail) return { error: "A waiver has already been signed with this email for this event" };
 
@@ -639,7 +644,7 @@ export async function submitWaiver(data: WaiverInput) {
 
   // Create VolunteerTimeLog if volunteer with hours (Flow 4)
   if (data.isVolunteer && data.volunteerHours && data.volunteerHours > 0) {
-    const clockIn = event.date || new Date();
+    const clockIn = event.date ? floatingToInstant(event.date, event.org.timezone) : new Date();
     const totalMinutes = Math.round(data.volunteerHours * 60);
     const clockOut = new Date(clockIn.getTime() + totalMinutes * 60000);
 
