@@ -11,6 +11,9 @@ import EventDeleteButton from "@/components/EventDeleteButton";
 import CopyableUrl from "@/components/CopyableUrl";
 import ShiftManager from "@/components/ShiftManager";
 import EventAdminTabs from "@/components/EventAdminTabs";
+import RsvpSummaryCard from "@/components/RsvpSummaryCard";
+import { getRsvpSummary } from "@/lib/rsvp-summary";
+import { nowFloating } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +43,8 @@ export default async function EventDetailPage({
   const volunteerPath = `/volunteer/${org.slug}?event=${encodeURIComponent(event.slug)}`;
   const volunteerShortUrl = `${baseUrl}/e/${event.shortCode}/volunteer`;
   const shiftCount = shifts.length;
+  const rsvpSummary = await getRsvpSummary({ id: event.id, date: event.date, endDate: event.endDate, timezone: org.timezone });
+  const eventStarted = !!event.date && nowFloating(org.timezone) >= event.date;
 
   return (
     <main className="min-h-screen bg-gray-100">
@@ -55,6 +60,9 @@ export default async function EventDetailPage({
           {{
             overview: (
               <div className="space-y-6">
+                {(event.rsvpMode !== "OFF" || rsvpSummary.rsvpWaivers > 0) && (
+                  <RsvpSummaryCard summary={rsvpSummary} mode={event.rsvpMode} started={eventStarted} />
+                )}
                 {/* Shareable Links */}
                 <div className="bg-white rounded-lg shadow p-6">
                   <h2 className="text-lg font-bold text-gray-900 mb-3">Shareable Links</h2>
@@ -126,6 +134,7 @@ export default async function EventDetailPage({
                     endDate: event.endDate ? new Date(event.endDate).toISOString().slice(0, 16) : "",
                     location: event.location || "",
                     description: event.description || "",
+                    rsvpMode: event.rsvpMode,
                   }}
                 />
               </div>

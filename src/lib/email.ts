@@ -436,7 +436,8 @@ export async function sendWaiverConfirmationEmail(
   familyMemberCount: number,
   isGuest: boolean = false,
   waiverContentSnapshot?: string,
-  familyMembersDetail?: { firstName: string; lastName: string; relationship: string }[]
+  familyMembersDetail?: { firstName: string; lastName: string; relationship: string }[],
+  arrivalLabel?: string
 ) {
   const baseUrl = getBaseUrl();
   const dashboardUrl = `${baseUrl}/dashboard`;
@@ -445,6 +446,10 @@ export async function sendWaiverConfirmationEmail(
 
   const familyLine = familyMemberCount > 0
     ? `<p style="color: #4B5563; font-size: 15px; line-height: 1.6;">You also registered <strong>${familyMemberCount} family member${familyMemberCount > 1 ? "s" : ""}</strong>.</p>`
+    : "";
+
+  const arrivalLine = arrivalLabel
+    ? `<p style="color: #4B5563; font-size: 15px; line-height: 1.6;">You're RSVP'd to arrive around <strong>${esc(arrivalLabel)}</strong>. See you there!</p>`
     : "";
 
   const familyDetailSection = familyMembersDetail && familyMembersDetail.length > 0
@@ -477,6 +482,7 @@ export async function sendWaiverConfirmationEmail(
           Hi ${esc(firstName)}, your waiver for <strong>${esc(eventName)}</strong> hosted by <strong>${esc(orgName)}</strong> has been signed successfully.
         </p>
         ${familyLine}
+        ${arrivalLine}
         ${familyDetailSection}
         <div style="background-color: #F3F4F6; border-radius: 8px; padding: 16px; margin: 24px 0;">
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Signed on</p>

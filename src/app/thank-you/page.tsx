@@ -20,6 +20,7 @@ export default async function ThankYouPage({
           firstName: true,
           userId: true,
           familyMembers: true,
+          arrivalTime: true,
           event: {
             select: {
               id: true,
@@ -84,6 +85,12 @@ export default async function ThankYouPage({
               <p className="text-sm text-brand-dark font-medium">{event.name}</p>
               {event.date && <p className="text-xs text-gray-600 mt-1">{formatEventDate(event.date, event.endDate)}</p>}
               {event.location && <p className="text-xs text-gray-600">{event.location}</p>}
+              {waiver?.arrivalTime && (
+                <p className="text-sm text-gray-800 mt-2">
+                  You&apos;re RSVP&apos;d to arrive around{" "}
+                  <strong>{waiver.arrivalTime.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" })}</strong>.
+                </p>
+              )}
               <p className="text-xs text-gray-600 mt-2">Please check in with event staff when you arrive.</p>
             </div>
           )}

@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import EventWaiverForm from "@/components/EventWaiverForm";
 import { renderWaiverTemplate } from "@/lib/waiver-render";
 import { formatEventDate } from "@/lib/dates";
+import { rsvpState, slotKey, formatSlotLabel } from "@/lib/rsvp";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +66,9 @@ export default async function EventWaiverPage({
     };
   }
 
+  const rsvp = rsvpState(event, event.org.timezone);
+  const rsvpSlots = rsvp.slots.map((d) => ({ value: slotKey(d), label: formatSlotLabel(d) }));
+
   // Render waiver template with variables (escaped + sanitized)
   const renderedTemplate = renderWaiverTemplate(event);
 
@@ -86,9 +90,22 @@ export default async function EventWaiverPage({
           {event.location && (
             <div className="text-gray-400 text-sm">{event.location}</div>
           )}
-          <div className="text-gray-400 text-sm mt-2">Liability Waiver &amp; Release Form</div>
+          <div className="text-gray-400 text-sm mt-2">
+            {rsvp.open ? "RSVP & Waiver" : "Liability Waiver & Release Form"}
+          </div>
         </div>
       </div>
+
+      {rsvp.open && !(user && existingWaiver) && (
+        <div className="max-w-2xl mx-auto px-4 pt-6">
+          <div className="bg-brand-light border border-orange-200 rounded-lg p-4 text-sm text-gray-800">
+            <strong>{rsvp.mode === "REQUIRED" ? "Please RSVP" : "RSVP"}:</strong> sign the waiver in advance
+            {rsvpSlots.length > 0 ? " and choose when you plan to arrive" : ""}. It helps {event.org.name} plan for
+            the right number of people
+            {rsvp.mode === "OPTIONAL" ? ". Walk-ups are welcome too." : "."}
+          </div>
+        </div>
+      )}
 
       <div className="max-w-2xl mx-auto px-4 py-8">
         {/* State A: Authenticated user who already signed */}
@@ -185,6 +202,7 @@ export default async function EventWaiverPage({
               isGuest={isGuest}
               showVolntirOptIn={!!user && userMarketingOptIn !== true}
               prefill={prefill}
+              rsvp={rsvp.open ? { mode: rsvp.mode, slots: rsvpSlots } : undefined}
             />
           </div>
         )}

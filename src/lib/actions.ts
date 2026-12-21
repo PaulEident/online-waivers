@@ -10,6 +10,7 @@ import { verifyTurnstile } from "./turnstile";
 import { sanitizeHtml } from "./sanitize";
 import { renderWaiverTemplate } from "./waiver-render";
 import { createReceiptToken } from "./volunteer-session";
+import { rsvpState, resolveArrivalChoice, formatSlotLabel, type RsvpModeValue } from "./rsvp";
 import { parseFloating, floatingToInstant, isValidTimeZone } from "./dates";
 import { rateLimit, clientIp } from "./rate-limit";
 import crypto from "crypto";
@@ -327,6 +328,13 @@ function generateShortCode(): string {
   return code;
 }
 
+const RSVP_MODES: RsvpModeValue[] = ["OFF", "OPTIONAL", "REQUIRED"];
+
+function checkEventTimes(date?: string | null, endDate?: string | null): string | null {
+  if (date && endDate && parseFloating(endDate) <= parseFloating(date)) return "End time must be after the start time";
+  return null;
+}
+
 export async function createEvent(orgId: string, data: {
   name: string;
   slug: string;
@@ -334,8 +342,12 @@ export async function createEvent(orgId: string, data: {
   endDate?: string;
   location?: string;
   description?: string;
+  rsvpMode?: RsvpModeValue;
 }) {
   await requireOrgAccess(orgId);
+  if (data.rsvpMode && !RSVP_MODES.includes(data.rsvpMode)) return { error: "Invalid RSVP setting" };
+  const timeError = checkEventTimes(data.date, data.endDate);
+  if (timeError) return { error: timeError };
 
   const slug = data.slug.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-");
 
@@ -366,6 +378,7 @@ export async function createEvent(orgId: string, data: {
       endDate: data.endDate ? parseFloating(data.endDate) : null,
       location: data.location || null,
       description: data.description || null,
+      rsvpMode: data.rsvpMode ?? "OFF",
       waiverTemplate: org?.waiverTemplate || "",
     },
   });
@@ -380,11 +393,18 @@ export async function updateEvent(eventId: string, data: {
   endDate?: string | null;
   location?: string | null;
   description?: string | null;
+  rsvpMode?: RsvpModeValue;
 }) {
   const event = await prisma.event.findUnique({ where: { id: eventId } });
   if (!event) return { error: "Event not found" };
 
   await requireOrgAccess(event.orgId);
+  if (data.rsvpMode !== undefined && !RSVP_MODES.includes(data.rsvpMode)) return { error: "Invalid RSVP setting" };
+  const timeError = checkEventTimes(
+    data.date !== undefined ? data.date : event.date?.toISOString().slice(0, 16),
+    data.endDate !== undefined ? data.endDate : event.endDate?.toISOString().slice(0, 16)
+  );
+  if (timeError) return { error: timeError };
 
   await prisma.event.update({
     where: { id: eventId },
@@ -394,6 +414,7 @@ export async function updateEvent(eventId: string, data: {
       ...(data.endDate !== undefined && { endDate: data.endDate ? parseFloating(data.endDate) : null }),
       ...(data.location !== undefined && { location: data.location }),
       ...(data.description !== undefined && { description: data.description }),
+      ...(data.rsvpMode !== undefined && { rsvpMode: data.rsvpMode }),
     },
   });
   revalidatePath(`/admin/org/${event.orgId}/events/${eventId}`);
@@ -536,6 +557,8 @@ interface WaiverInput {
   /** Ignored: the signed text is rendered on the server (see renderWaiverTemplate). */
   waiverContentSnapshot?: string;
   turnstileToken?: string;
+  /** RSVP arrival slot "YYYY-MM-DDTHH:MM" (floating), when the event offers them. */
+  arrivalTime?: string | null;
   mailchimpOptIn: boolean;
   isVolunteer: boolean;
   volunteerHours?: number;
@@ -609,6 +632,11 @@ export async function submitWaiver(data: WaiverInput) {
   });
   if (!event) return { error: "Event not found" };
 
+  // RSVP arrival time: validated against the event's live state, so a form
+  // opened before the start but submitted after it simply drops the choice.
+  const arrival = resolveArrivalChoice(rsvpState(event, event.org.timezone), data.arrivalTime);
+  if ("error" in arrival) return { error: arrival.error };
+
   // Capture IP address and user agent for audit trail
   const headersList = await headers();
   const ipAddress = ip;
@@ -636,6 +664,7 @@ export async function submitWaiver(data: WaiverInput) {
       userAgent,
       electronicConsent: data.electronicConsent,
       waiverContentSnapshot,
+      arrivalTime: arrival.arrivalTime,
       mailchimpOptIn: data.mailchimpOptIn,
       isVolunteer: data.isVolunteer,
       volunteerHours: data.isVolunteer && data.volunteerHours ? data.volunteerHours : null,
@@ -685,7 +714,8 @@ export async function submitWaiver(data: WaiverInput) {
         firstName: fm.firstName,
         lastName: fm.lastName,
         relationship: fm.relationship,
-      })) : undefined
+      })) : undefined,
+      arrival.arrivalTime ? formatSlotLabel(arrival.arrivalTime) : undefined
     );
   } catch (error) {
     console.error("Waiver confirmation email error:", error);

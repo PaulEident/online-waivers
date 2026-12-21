@@ -158,6 +158,10 @@ model Event {
   location       String?
   description    String?   @db.Text
   waiverTemplate String?   @db.Text
+  /// Pre-event RSVP: signing the waiver in advance is the RSVP. OFF hides the
+  /// arrival-time picker; OPTIONAL/REQUIRED show 30-minute arrival choices
+  /// until the event starts.
+  rsvpMode       RsvpMode  @default(OFF)
 
   org      Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
   waivers  Waiver[]
@@ -170,6 +174,12 @@ model Event {
   updatedAt DateTime @updatedAt
 
   @@unique([orgId, slug])
+}
+
+enum RsvpMode {
+  OFF
+  OPTIONAL
+  REQUIRED
 }
 
 model EventManager {
@@ -211,6 +221,9 @@ model Waiver {
   signatureData String @db.Text
   signatureType String
   signedAt      DateTime @default(now())
+  /// Chosen arrival slot start (floating wall-clock, like Event.date). Null =
+  /// no choice / walk-up.
+  arrivalTime   DateTime?
   ipAddress     String?
   userAgent     String?
 

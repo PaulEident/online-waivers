@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import RsvpModeField from "@/components/RsvpModeField";
 import { useRouter, useParams } from "next/navigation";
 import { createEvent } from "@/lib/actions";
 import Link from "next/link";
@@ -13,6 +14,7 @@ export default function NewEventPage() {
   const [endDate, setEndDate] = useState("");
   const [location, setLocation] = useState("");
   const [description, setDescription] = useState("");
+  const [rsvpMode, setRsvpMode] = useState<"OFF" | "OPTIONAL" | "REQUIRED">("OFF");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -27,7 +29,7 @@ export default function NewEventPage() {
     setError("");
     setLoading(true);
 
-    const result = await createEvent(orgId, { name, slug, date: date || undefined, endDate: endDate || undefined, location, description });
+    const result = await createEvent(orgId, { name, slug, date: date || undefined, endDate: endDate || undefined, location, description, rsvpMode });
 
     if (result.error) {
       setError(result.error);
@@ -110,7 +112,7 @@ export default function NewEventPage() {
               </div>
               <div>
                 <label htmlFor="endDate" className="block text-sm font-medium text-gray-700 mb-1">
-                  End Date <span className="text-gray-400 font-normal">(multi-day)</span>
+                  End Date &amp; Time
                 </label>
                 <input
                   type="datetime-local"
@@ -122,6 +124,7 @@ export default function NewEventPage() {
                 />
               </div>
             </div>
+            <RsvpModeField value={rsvpMode} onChange={setRsvpMode} hasStartAndEnd={!!date && !!endDate} />
             <div>
               <label htmlFor="location" className="block text-sm font-medium text-gray-700 mb-1">
                 Location

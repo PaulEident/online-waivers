@@ -15,9 +15,13 @@ interface EventWaiverFormProps {
   showVolntirOptIn?: boolean;
   /** Values from the signed-in user's last waiver. */
   prefill?: Record<string, string>;
+  /** Present only while pre-event RSVP is open. */
+  rsvp?: { mode: "OFF" | "OPTIONAL" | "REQUIRED"; slots: { value: string; label: string }[] };
 }
 
-export default function EventWaiverForm({ eventId, renderedTemplate, orgName, showMailchimpOptIn = false, isGuest = false, showVolntirOptIn = false, prefill }: EventWaiverFormProps) {
+export default function EventWaiverForm({ eventId, renderedTemplate, orgName, showMailchimpOptIn = false, isGuest = false, showVolntirOptIn = false, prefill, rsvp }: EventWaiverFormProps) {
+  const [arrivalTime, setArrivalTime] = useState("");
+  const showArrival = !!rsvp && rsvp.slots.length > 0;
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
   const [signatureType, setSignatureType] = useState<"draw" | "type">("draw");
   const [signatureData, setSignatureData] = useState("");
@@ -58,6 +62,7 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
     if (!firstName.trim()) validationErrors.push("First name is required");
     if (!lastName.trim()) validationErrors.push("Last name is required");
     if (!email.trim()) validationErrors.push("Email is required");
+    if (showArrival && rsvp?.mode === "REQUIRED" && !arrivalTime) validationErrors.push("Please choose your arrival time");
     if (!dateOfBirth) validationErrors.push("Date of birth is required");
     if (!emergencyContactName.trim()) validationErrors.push("Emergency contact name is required");
     if (!emergencyContactPhone.trim()) validationErrors.push("Emergency contact phone is required");
@@ -113,6 +118,7 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
         signatureData,
         electronicConsent,
         turnstileToken: isGuest ? turnstileToken : undefined,
+        arrivalTime: showArrival && arrivalTime ? arrivalTime : null,
         mailchimpOptIn,
         isVolunteer,
         volunteerHours: isVolunteer && volunteerHours ? parseFloat(volunteerHours) : undefined,
@@ -208,6 +214,46 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
           <p className="text-xs text-gray-500 mt-1">You must be 18 or older to sign this waiver</p>
         </div>
       </section>
+
+      {showArrival && rsvp && (
+        <section className="space-y-3" aria-labelledby="arrival-heading">
+          <h2 id="arrival-heading" className="text-xl font-bold text-gray-900 border-b border-gray-200 pb-2">
+            When do you plan to arrive?{" "}
+            {rsvp.mode === "REQUIRED" ? <span className="text-red-500">*</span> : <span className="text-sm font-normal text-gray-500">(optional)</span>}
+          </h2>
+          <p className="text-sm text-gray-600">Pick the 30-minute window you expect to arrive in. It&apos;s a head count, not a reservation.</p>
+          <div role="radiogroup" aria-labelledby="arrival-heading" className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+            {rsvp.slots.map((slot) => (
+              <label
+                key={slot.value}
+                className={`flex items-center justify-center min-h-[44px] px-2 rounded-lg border text-sm font-medium cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand has-[:focus-visible]:ring-offset-1 ${
+                  arrivalTime === slot.value ? "bg-brand text-white border-brand" : "bg-white text-gray-800 border-gray-300 hover:border-brand"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="arrivalTime"
+                  value={slot.value}
+                  checked={arrivalTime === slot.value}
+                  onChange={() => setArrivalTime(slot.value)}
+                  className="sr-only"
+                />
+                {slot.label}
+              </label>
+            ))}
+            {rsvp.mode === "OPTIONAL" && (
+              <label
+                className={`flex items-center justify-center min-h-[44px] px-2 rounded-lg border text-sm font-medium cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand has-[:focus-visible]:ring-offset-1 ${
+                  arrivalTime === "" ? "bg-gray-700 text-white border-gray-700" : "bg-white text-gray-600 border-gray-300 hover:border-gray-500"
+                }`}
+              >
+                <input type="radio" name="arrivalTime" value="" checked={arrivalTime === ""} onChange={() => setArrivalTime("")} className="sr-only" />
+                Not sure
+              </label>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Emergency Contact */}
       <section className="space-y-4">
