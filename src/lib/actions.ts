@@ -9,6 +9,7 @@ import bcrypt from "bcryptjs";
 import { verifyTurnstile } from "./turnstile";
 import { sanitizeHtml } from "./sanitize";
 import { renderWaiverTemplate } from "./waiver-render";
+import { createReceiptToken } from "./volunteer-session";
 import { parseFloating, floatingToInstant, isValidTimeZone } from "./dates";
 import { rateLimit, clientIp } from "./rate-limit";
 import crypto from "crypto";
@@ -717,9 +718,7 @@ export async function submitWaiver(data: WaiverInput) {
     }
   }
 
-  redirect(
-    `/thank-you?name=${encodeURIComponent(data.firstName)}&count=${data.familyMembers.length}&event=${encodeURIComponent(event.name)}&org=${encodeURIComponent(event.org.name)}${isGuest ? "&guest=true" : ""}`
-  );
+  redirect(`/thank-you?r=${encodeURIComponent(createReceiptToken(createdWaiver.id))}`);
 }
 
 async function subscribeToMailchimp(email: string, firstName: string, lastName: string) {

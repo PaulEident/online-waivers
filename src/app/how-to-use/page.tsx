@@ -222,37 +222,38 @@ function ShiftSignupsTab() {
         </div>
       </section>
 
-      {/* Step 2: Share Your Event Page */}
+      {/* Step 2: Share the Volunteer Link */}
       <section>
-        <StepHeader num={2} color="brand" title="Share Your Event Page" subtitle="Volunteers browse and pick their shifts" />
+        <StepHeader num={2} color="brand" title="Share the Volunteer Link" subtitle="One link and QR code per event" />
         <div className="ml-14 space-y-4 text-[15px] text-gray-700 leading-relaxed">
           <p>
-            Your event page shows all available shifts along with the waiver. When you share your event link, volunteers
-            can see which shifts are open, how many spots remain, and sign up right from the same page.
+            Once an event has shifts, its <strong>Shifts</strong> tab shows a <strong>Volunteer signup link</strong> and
+            a printable QR code. The link opens a page listing just that event&apos;s shifts, with open spots and waitlists.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <IconCard color="blue" title="Same Event Link" description="The waiver link and shift signups share the same event page" icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />} />
-            <IconCard color="green" title="Live Availability" description="Spot counts update in real time as volunteers sign up" icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />} />
+            <IconCard color="blue" title="Volunteer Link" description="Copy it from the event's Shifts tab or Overview and send it to your volunteers" icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />} />
+            <IconCard color="green" title="Live Availability" description="Spot counts update as volunteers sign up" icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />} />
           </div>
-          <TipBox>Share the same link you use for waivers — volunteers will see both the waiver and available shifts on one page.</TipBox>
+          <TipBox>The waiver link is for everyone attending. The volunteer link is for helpers. Anyone who signs the waiver also gets a &quot;Pick a Volunteer Shift&quot; button on the thank-you screen.</TipBox>
         </div>
       </section>
 
       {/* Step 3: Volunteers Sign Up */}
       <section>
-        <StepHeader num={3} color="accent" title="Volunteers Sign Up" subtitle="Pick a shift, sign up, or join the waitlist" />
+        <StepHeader num={3} color="accent" title="Volunteers Sign Up" subtitle="Sign the waiver, confirm email, pick a shift" />
         <div className="ml-14 space-y-4 text-[15px] text-gray-700 leading-relaxed">
           <p>
-            Volunteers browse the available shifts and pick the one that works for them. If a shift is full,
-            they can join the waitlist and get notified if a spot opens up.
+            Volunteers need a signed waiver for your organization. On the volunteer page they enter their email, type the
+            6-digit code we send them, and pick shifts. If a shift is full they can join the waitlist and are
+            promoted automatically when a spot opens.
           </p>
           <CheckList items={[
-            "Browse shifts with times, descriptions, and remaining spots",
-            "Sign up with one tap — no separate account required",
-            "Join a waitlist if a shift is full",
-            "Add family members to the same shift",
+            "No account or password needed. The emailed code confirms it's them",
+            "Sign up themselves and any family members on their waiver, together or separately",
+            "Confirmation email with a calendar invite and a link to cancel",
+            "My Shifts tab to review or cancel later",
           ]} />
-          <TipBox>Volunteers who sign the waiver and sign up for a shift do both on the same page — no extra steps or separate links needed.</TipBox>
+          <TipBox>No waiver yet? The volunteer page sends them to sign one first, then back to pick a shift.</TipBox>
         </div>
       </section>
 

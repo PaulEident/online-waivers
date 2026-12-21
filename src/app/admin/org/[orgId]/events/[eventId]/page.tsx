@@ -37,6 +37,9 @@ export default async function EventDetailPage({
   const shortPath = `/e/${event.shortCode}`;
   const waiverUrl = `${baseUrl}${waiverPath}`;
   const shortUrl = `${baseUrl}${shortPath}`;
+  const volunteerPath = `/volunteer/${org.slug}?event=${encodeURIComponent(event.slug)}`;
+  const volunteerShortUrl = `${baseUrl}/e/${event.shortCode}/volunteer`;
+  const shiftCount = shifts.length;
 
   return (
     <main className="min-h-screen bg-gray-100">
@@ -56,9 +59,22 @@ export default async function EventDetailPage({
                 <div className="bg-white rounded-lg shadow p-6">
                   <h2 className="text-lg font-bold text-gray-900 mb-3">Shareable Links</h2>
                   <div className="space-y-3">
-                    <CopyableUrl label="Full URL" url={waiverUrl} />
-                    <CopyableUrl label="Short URL" url={shortUrl} />
+                    <CopyableUrl label="Waiver (full URL)" url={waiverUrl} />
+                    <CopyableUrl label="Waiver (short URL)" url={shortUrl} />
+                    {shiftCount > 0 && (
+                      <CopyableUrl label="Volunteer shift signup" url={volunteerShortUrl} />
+                    )}
                   </div>
+                  {shiftCount > 0 ? (
+                    <p className="text-xs text-gray-500 mt-2">
+                      Share the volunteer link with people helping run the event. They sign the waiver (if they
+                      haven&apos;t), confirm their email, and pick shifts. Participants only need the waiver link.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-gray-500 mt-2">
+                      Need volunteers? Add shifts on the Shifts tab and a volunteer signup link will appear here.
+                    </p>
+                  )}
                   <div className="mt-3 flex gap-3">
                     <Link
                       href={waiverPath}
@@ -116,12 +132,36 @@ export default async function EventDetailPage({
             ),
 
             shifts: (
+              <div className="space-y-6">
+              {shiftCount > 0 ? (
+                <div className="bg-white rounded-lg shadow p-6 border-l-4 border-l-brand">
+                  <h2 className="text-lg font-bold text-gray-900 mb-1">Share with volunteers</h2>
+                  <p className="text-sm text-gray-600 mb-3">
+                    Send this link (or print the QR code) so volunteers can pick a shift. If they haven&apos;t signed the
+                    waiver yet, they&apos;ll be asked to first.
+                  </p>
+                  <CopyableUrl label="Volunteer signup link" url={volunteerShortUrl} />
+                  <div className="mt-3 flex gap-4">
+                    <Link href={volunteerPath} target="_blank" className="text-sm text-brand hover:text-brand-hover underline">
+                      Preview volunteer page
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-brand-light border border-orange-200 rounded-lg p-4 text-sm text-gray-700">
+                  Add a shift below. Once it exists, a volunteer signup link and QR code appear here to share.
+                </div>
+              )}
               <ShiftManager
                 eventId={eventId}
                 initialShifts={JSON.parse(JSON.stringify(shifts))}
                 eventDate={event.date ? new Date(event.date).toISOString() : null}
                 eventEndDate={event.endDate ? new Date(event.endDate).toISOString() : null}
               />
+              {shiftCount > 0 && (
+                <EventQRCode shortCode={event.shortCode} eventName={event.name} variant="volunteer" />
+              )}
+              </div>
             ),
 
             waiver: (

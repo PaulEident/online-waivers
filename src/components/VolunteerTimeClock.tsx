@@ -32,11 +32,17 @@ export default function VolunteerTimeClock({
   orgSlug,
   orgName,
   latestEventSlug,
+  focusEventId,
+  focusEventName,
+  initialTab = "browse",
 }: {
   orgId: string;
   orgSlug: string;
   orgName: string;
   latestEventSlug?: string;
+  focusEventId?: string;
+  focusEventName?: string;
+  initialTab?: "clock" | "shifts" | "browse";
 }) {
   const [email, setEmail] = useState("");
   const [volunteer, setVolunteer] = useState<VolunteerInfo | null>(null);
@@ -51,7 +57,7 @@ export default function VolunteerTimeClock({
   const [manualStartTime, setManualStartTime] = useState("");
   const [manualEndTime, setManualEndTime] = useState("");
   const [expireEndTimes, setExpireEndTimes] = useState<Record<string, string>>({});
-  const [activeTab, setActiveTab] = useState<"clock" | "shifts" | "browse">("browse");
+  const [activeTab, setActiveTab] = useState<"clock" | "shifts" | "browse">(initialTab);
   const [phase, setPhase] = useState<"loading" | "email" | "code" | "noWaiver" | "ready">("loading");
   const [code, setCode] = useState("");
   const [timeTrackingEnabled, setTimeTrackingEnabled] = useState(true);
@@ -362,7 +368,7 @@ export default function VolunteerTimeClock({
           </div>
 
           {/* Tab Navigation */}
-          <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
+          <div role="tablist" aria-label="Volunteer sections" className="flex gap-1 bg-gray-100 rounded-lg p-1">
             {(
               [
                 { key: "browse", label: "Browse Shifts" },
@@ -372,8 +378,10 @@ export default function VolunteerTimeClock({
             ).map((tab) => (
               <button
                 key={tab.key}
+                role="tab"
+                aria-selected={activeTab === tab.key}
                 onClick={() => setActiveTab(tab.key)}
-                className={`flex-1 py-2 px-3 rounded-md text-sm font-medium transition-colors ${
+                className={`flex-1 py-2.5 px-2 sm:px-3 min-h-[44px] rounded-md text-sm font-medium transition-colors ${
                   activeTab === tab.key
                     ? "bg-white text-gray-900 shadow-sm"
                     : "text-gray-600 hover:text-gray-800"
@@ -401,6 +409,8 @@ export default function VolunteerTimeClock({
               volunteerEmail={volunteer.email}
               volunteerName={volunteer.name}
               familyMembers={volunteer.familyMembers}
+              eventId={focusEventId}
+              eventName={focusEventName}
               onRefreshNeeded={() => setShiftsRefreshKey((k) => k + 1)}
             />
           )}
@@ -414,8 +424,9 @@ export default function VolunteerTimeClock({
           </p>
 
           {/* Messages */}
+          <div aria-live="polite" className="space-y-2">
           {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+            <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-4">
               <p className="text-red-700 text-sm">{error}</p>
             </div>
           )}
@@ -424,6 +435,7 @@ export default function VolunteerTimeClock({
               <p className="text-green-700 text-sm">{success}</p>
             </div>
           )}
+          </div>
 
           {/* Expired Sessions */}
           {expiredSessions.length > 0 && (
@@ -432,8 +444,8 @@ export default function VolunteerTimeClock({
                 Expired Sessions — Please enter actual end time
               </h3>
               {expiredSessions.map((session) => (
-                <div key={session.id} className="flex items-center gap-3 mb-3">
-                  <span className="text-sm text-gray-700">
+                <div key={session.id} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 mb-4">
+                  <span id={`expired-${session.id}`} className="text-sm text-gray-700">
                     {session.familyMemberName || session.volunteerName} —{" "}
                     {new Date(session.clockIn).toLocaleDateString()}{" "}
                     {new Date(session.clockIn).toLocaleTimeString([], {
@@ -443,6 +455,8 @@ export default function VolunteerTimeClock({
                   </span>
                   <input
                     type="datetime-local"
+                    aria-label={`Actual end time for ${session.familyMemberName || session.volunteerName}`}
+                    aria-describedby={`expired-${session.id}`}
                     value={expireEndTimes[session.id] || ""}
                     onChange={(e) =>
                       setExpireEndTimes((prev) => ({
@@ -450,12 +464,12 @@ export default function VolunteerTimeClock({
                         [session.id]: e.target.value,
                       }))
                     }
-                    className="rounded border border-gray-300 px-2 py-1 text-sm"
+                    className="rounded border border-gray-300 px-3 py-2 text-base sm:text-sm w-full sm:w-auto"
                   />
                   <button
                     onClick={() => handleResolveExpired(session.id)}
                     disabled={loading}
-                    className="bg-amber-600 text-white px-3 py-1 rounded text-sm hover:bg-amber-700 disabled:opacity-50"
+                    className="bg-amber-600 text-white px-4 py-2 min-h-[44px] rounded text-sm hover:bg-amber-700 disabled:opacity-50"
                   >
                     Submit
                   </button>
@@ -542,12 +556,13 @@ export default function VolunteerTimeClock({
             {/* Manual Entry Fields */}
             {showManualEntry ? (
               <form onSubmit={handleManualSubmit} className="space-y-4">
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
+                    <label htmlFor="manual-date" className="block text-xs font-medium text-gray-600 mb-1">
                       Date
                     </label>
                     <input
+                      id="manual-date"
                       type="date"
                       required
                       value={manualDate}
@@ -556,10 +571,11 @@ export default function VolunteerTimeClock({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
+                    <label htmlFor="manual-start" className="block text-xs font-medium text-gray-600 mb-1">
                       Start Time
                     </label>
                     <input
+                      id="manual-start"
                       type="time"
                       required
                       value={manualStartTime}
@@ -568,10 +584,11 @@ export default function VolunteerTimeClock({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
+                    <label htmlFor="manual-end" className="block text-xs font-medium text-gray-600 mb-1">
                       End Time
                     </label>
                     <input
+                      id="manual-end"
                       type="time"
                       required
                       value={manualEndTime}

@@ -4,8 +4,7 @@ import { prisma } from "./prisma";
 import { revalidatePath } from "next/cache";
 import { requireOrgAccess } from "./actions";
 import {
-  sendShiftSignupConfirmationEmail,
-  sendWaitlistNotificationEmail,
+  sendShiftSignupSummaryEmail,
   sendWaitlistPromotionEmail,
   sendShiftCancellationEmail,
 } from "./email";
@@ -476,9 +475,27 @@ export async function getEventShiftsPublic(eventId: string) {
  * Sign the verified volunteer (or a family member on their waiver) up for a
  * slot. Identity comes from the volunteer session — never from client input.
  */
+/** Sign the verified volunteer (or one family member) up for a slot. */
 export async function signupForSlot(slotId: string, familyMemberNameInput: string = "") {
+  const result = await signupPeopleForSlot(slotId, [familyMemberNameInput]);
+  if ("error" in result && result.error) return { error: result.error };
+  const r = result.results?.[0];
+  if (!r || r.error) return { error: r?.error || "Signup failed. Please try again." };
+  return { success: true, status: r.status };
+}
+
+/**
+ * Sign several people from the verified volunteer's waiver ("" = the signer,
+ * otherwise a family member's full name) up for one slot. Each person gets a
+ * confirmed spot or a waitlist position; one summary email goes out.
+ * Identity comes from the volunteer session — never from client input.
+ */
+export async function signupPeopleForSlot(slotId: string, peopleInput: string[]) {
   const email = await getVerifiedVolunteerEmail();
   if (!email) return { error: "Please verify your email to sign up for shifts." };
+  if (!Array.isArray(peopleInput) || peopleInput.length === 0) return { error: "Choose who is signing up" };
+  if (peopleInput.length > 21) return { error: "Too many people selected" };
+
   const slot = await prisma.volunteerSlot.findUnique({
     where: { id: slotId },
     include: {
@@ -488,7 +505,9 @@ export async function signupForSlot(slotId: string, familyMemberNameInput: strin
             select: {
               id: true,
               orgId: true,
+              slug: true,
               name: true,
+              location: true,
               org: { select: { name: true, slug: true, timezone: true } },
             },
           },
@@ -503,115 +522,93 @@ export async function signupForSlot(slotId: string, familyMemberNameInput: strin
   if (!profile) {
     return { error: "No waiver on file. You need a signed waiver to sign up for shifts." };
   }
-  const familyMemberName = matchFamilyMember(profile, familyMemberNameInput);
-  if (familyMemberName === null) return { error: `${familyMemberNameInput} isn't listed on your waiver` };
-  const volunteerName = profile.name;
+  const people: string[] = [];
+  for (const raw of peopleInput) {
+    const match = matchFamilyMember(profile, raw);
+    if (match === null) return { error: `${raw} isn't listed on your waiver` };
+    if (!people.includes(match)) people.push(match);
+  }
 
   // Reject past slots (slot times are wall-clock in the org's zone)
   if (slot.startTime < nowFloating(slot.shift.event.org.timezone)) {
     return { error: "This slot has already started" };
   }
 
-  try {
-    const result = await serializable(
-      async (tx) => {
-        // Check for existing non-cancelled signup
+  const results: { name: string; status?: "CONFIRMED" | "WAITLISTED"; position?: number; error?: string }[] = [];
+  for (const familyMemberName of people) {
+    const displayName = familyMemberName || profile.name;
+    try {
+      const r = await serializable(async (tx) => {
         const existing = await tx.volunteerSlotSignup.findUnique({
-          where: {
-            slotId_volunteerEmail_familyMemberName: {
-              slotId,
-              volunteerEmail: email.toLowerCase(),
-              familyMemberName,
-            },
+          where: { slotId_volunteerEmail_familyMemberName: { slotId, volunteerEmail: email, familyMemberName } },
+        });
+        if (existing && existing.status !== "CANCELLED") throw new Error("ALREADY");
+        if (existing) await tx.volunteerSlotSignup.delete({ where: { id: existing.id } });
+
+        const confirmedCount = await tx.volunteerSlotSignup.count({ where: { slotId, status: "CONFIRMED" } });
+        if (confirmedCount < slot.maxVolunteers) {
+          await tx.volunteerSlotSignup.create({
+            data: { slotId, volunteerEmail: email, volunteerName: profile.name, familyMemberName, status: "CONFIRMED" },
+          });
+          return { status: "CONFIRMED" as const };
+        }
+        const maxPos = await tx.volunteerSlotSignup.aggregate({
+          where: { slotId, status: "WAITLISTED" },
+          _max: { waitlistPosition: true },
+        });
+        const position = (maxPos._max.waitlistPosition ?? 0) + 1;
+        await tx.volunteerSlotSignup.create({
+          data: {
+            slotId,
+            volunteerEmail: email,
+            volunteerName: profile.name,
+            familyMemberName,
+            status: "WAITLISTED",
+            waitlistPosition: position,
           },
         });
-        if (existing && existing.status !== "CANCELLED") {
-          throw new Error("Already signed up for this slot");
-        }
-
-        // If there's a cancelled signup, delete it so we can create a fresh one
-        if (existing && existing.status === "CANCELLED") {
-          await tx.volunteerSlotSignup.delete({ where: { id: existing.id } });
-        }
-
-        const confirmedCount = await tx.volunteerSlotSignup.count({
-          where: { slotId, status: "CONFIRMED" },
-        });
-
-        if (confirmedCount < slot.maxVolunteers) {
-          // Confirmed
-          const signup = await tx.volunteerSlotSignup.create({
-            data: {
-              slotId,
-              volunteerEmail: email.toLowerCase(),
-              volunteerName,
-              familyMemberName,
-              status: "CONFIRMED",
-            },
-          });
-          return { signup, status: "CONFIRMED" as const };
-        } else {
-          // Waitlisted
-          const maxPos = await tx.volunteerSlotSignup.aggregate({
-            where: { slotId, status: "WAITLISTED" },
-            _max: { waitlistPosition: true },
-          });
-          const position = (maxPos._max.waitlistPosition ?? 0) + 1;
-
-          const signup = await tx.volunteerSlotSignup.create({
-            data: {
-              slotId,
-              volunteerEmail: email.toLowerCase(),
-              volunteerName,
-              familyMemberName,
-              status: "WAITLISTED",
-              waitlistPosition: position,
-            },
-          });
-          return { signup, status: "WAITLISTED" as const };
-        }
-      }
-    );
-
-    // Send email after transaction
-    try {
-      if (result.status === "CONFIRMED") {
-        await sendShiftSignupConfirmationEmail(
-          email,
-          volunteerName,
-          slot.shift.title,
-          slot.shift.event.name,
-          slot.shift.event.org.name,
-          slot.startTime,
-          slot.endTime,
-          slot.shift.event.org.slug
-        );
+        return { status: "WAITLISTED" as const, position };
+      });
+      results.push({ name: displayName, ...r });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "";
+      if (message === "ALREADY" || message.includes("Unique constraint")) {
+        results.push({ name: displayName, error: `${displayName} is already signed up for this slot` });
       } else {
-        await sendWaitlistNotificationEmail(
-          email,
-          volunteerName,
-          slot.shift.title,
-          slot.shift.event.name,
-          slot.shift.event.org.name,
-          slot.startTime,
-          slot.endTime,
-          slot.shift.event.org.slug
-        );
+        console.error("signupPeopleForSlot failed:", e);
+        results.push({ name: displayName, error: `Couldn't sign up ${displayName}. Please try again.` });
       }
+    }
+  }
+
+  const confirmed = results.filter((r) => r.status === "CONFIRMED").map((r) => r.name);
+  const waitlisted = results.filter((r) => r.status === "WAITLISTED").map((r) => r.name);
+  if (confirmed.length + waitlisted.length > 0) {
+    try {
+      await sendShiftSignupSummaryEmail({
+        email,
+        signerName: profile.name,
+        confirmed,
+        waitlisted,
+        shiftTitle: slot.shift.title,
+        shiftDescription: slot.shift.description,
+        eventName: slot.shift.event.name,
+        eventSlug: slot.shift.event.slug,
+        location: slot.shift.event.location,
+        orgName: slot.shift.event.org.name,
+        orgSlug: slot.shift.event.org.slug,
+        timezone: slot.shift.event.org.timezone,
+        slotId: slot.id,
+        slotStart: slot.startTime,
+        slotEnd: slot.endTime,
+      });
     } catch (e) {
       console.error("Shift signup email error:", e);
     }
-
-    revalidatePath(`/volunteer`);
-    return { success: true, status: result.status };
-  } catch (e: unknown) {
-    const message = e instanceof Error ? e.message : "";
-    if (message.includes("Already signed up") || message.includes("Unique constraint")) {
-      return { error: "Already signed up for this slot" };
-    }
-    console.error("signupForSlot failed:", e);
-    return { error: "Signup failed. Please try again." };
   }
+
+  revalidatePath(`/volunteer`);
+  return { success: true, results };
 }
 
 export async function cancelSlotSignup(signupId: string) {
@@ -702,13 +699,13 @@ export async function getVolunteerSlotSignups(orgId: string) {
   });
 }
 
-export async function getOrgUpcomingShifts(orgId: string) {
+export async function getOrgUpcomingShifts(orgId: string, eventId?: string) {
   const viewer = (await getVerifiedVolunteerEmail()) || "";
   const org = await prisma.organization.findUnique({ where: { id: orgId }, select: { timezone: true } });
   const now = nowFloating(org?.timezone);
   const shifts = await prisma.volunteerShift.findMany({
     where: {
-      event: { orgId },
+      event: { orgId, ...(eventId ? { id: eventId } : {}) },
       slots: {
         some: {
           startTime: { gt: now },
@@ -716,7 +713,7 @@ export async function getOrgUpcomingShifts(orgId: string) {
       },
     },
     include: {
-      event: { select: { id: true, name: true, date: true, endDate: true } },
+      event: { select: { id: true, name: true, date: true, endDate: true, location: true } },
       slots: {
         where: { startTime: { gt: now } },
         include: {

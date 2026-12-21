@@ -98,3 +98,30 @@ export function hashVolunteerCode(email: string, code: string): string {
 export function generateVolunteerCode(): string {
   return crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
 }
+
+/**
+ * Short-lived receipt for the thank-you page after a waiver is signed, so the
+ * page can load the real waiver instead of trusting query-string text.
+ * Domain-separated from volunteer tokens: a receipt never proves email
+ * ownership and can't be used as one.
+ */
+export function createReceiptToken(waiverId: string, ttlSeconds = 3600): string {
+  const payload = Buffer.from(JSON.stringify({ w: waiverId, x: Math.floor(Date.now() / 1000) + ttlSeconds })).toString("base64url");
+  return `${payload}.${sign(`receipt:${payload}`)}`;
+}
+
+export function verifyReceiptToken(token: string | undefined | null): string | null {
+  if (!token || token.length > 512) return null;
+  const [payload, sig] = token.split(".");
+  if (!payload || !sig) return null;
+  const a = Buffer.from(sig);
+  const b = Buffer.from(sign(`receipt:${payload}`));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const { w, x } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (typeof w !== "string" || typeof x !== "number" || x < Date.now() / 1000) return null;
+    return w;
+  } catch {
+    return null;
+  }
+}

@@ -13,9 +13,11 @@ interface EventWaiverFormProps {
   showMailchimpOptIn?: boolean;
   isGuest?: boolean;
   showVolntirOptIn?: boolean;
+  /** Values from the signed-in user's last waiver. */
+  prefill?: Record<string, string>;
 }
 
-export default function EventWaiverForm({ eventId, renderedTemplate, orgName, showMailchimpOptIn = false, isGuest = false, showVolntirOptIn = false }: EventWaiverFormProps) {
+export default function EventWaiverForm({ eventId, renderedTemplate, orgName, showMailchimpOptIn = false, isGuest = false, showVolntirOptIn = false, prefill }: EventWaiverFormProps) {
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
   const [signatureType, setSignatureType] = useState<"draw" | "type">("draw");
   const [signatureData, setSignatureData] = useState("");
@@ -142,7 +144,7 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
           <div>
             <p className="text-sm text-amber-800">
               You&apos;re signing as a guest. You won&apos;t be able to view this waiver later.{" "}
-              <a href="/auth/signup" className="text-brand hover:text-brand-hover font-medium underline">
+              <a href="/auth/participant/signup" className="text-brand hover:text-brand-hover font-medium underline">
                 Create a free account
               </a>{" "}
               to save your waivers.
@@ -172,14 +174,14 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
             <label htmlFor="firstName" className="block text-sm font-semibold text-gray-700 mb-1">
               First Name <span className="text-red-500">*</span>
             </label>
-            <input type="text" id="firstName" name="firstName" required
+            <input type="text" id="firstName" name="firstName" defaultValue={prefill?.firstName} required
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand" />
           </div>
           <div>
             <label htmlFor="lastName" className="block text-sm font-semibold text-gray-700 mb-1">
               Last Name <span className="text-red-500">*</span>
             </label>
-            <input type="text" id="lastName" name="lastName" required
+            <input type="text" id="lastName" name="lastName" defaultValue={prefill?.lastName} required
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand" />
           </div>
         </div>
@@ -188,12 +190,12 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
             <label htmlFor="email" className="block text-sm font-semibold text-gray-700 mb-1">
               Email <span className="text-red-500">*</span>
             </label>
-            <input type="email" id="email" name="email" required
+            <input type="email" id="email" name="email" defaultValue={prefill?.email} required
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand" />
           </div>
           <div>
             <label htmlFor="phone" className="block text-sm font-semibold text-gray-700 mb-1">Phone</label>
-            <input type="tel" id="phone" name="phone"
+            <input type="tel" id="phone" name="phone" defaultValue={prefill?.phone}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand" />
           </div>
         </div>
@@ -201,7 +203,7 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
           <label htmlFor="dateOfBirth" className="block text-sm font-semibold text-gray-700 mb-1">
             Date of Birth <span className="text-red-500">*</span>
           </label>
-          <input type="date" id="dateOfBirth" name="dateOfBirth" required
+          <input type="date" id="dateOfBirth" name="dateOfBirth" defaultValue={prefill?.dateOfBirth} required
             className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand" />
           <p className="text-xs text-gray-500 mt-1">You must be 18 or older to sign this waiver</p>
         </div>
@@ -215,14 +217,14 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
             <label htmlFor="emergencyContactName" className="block text-sm font-semibold text-gray-700 mb-1">
               Contact Name <span className="text-red-500">*</span>
             </label>
-            <input type="text" id="emergencyContactName" name="emergencyContactName" required
+            <input type="text" id="emergencyContactName" name="emergencyContactName" defaultValue={prefill?.emergencyContactName} required
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand" />
           </div>
           <div>
             <label htmlFor="emergencyContactPhone" className="block text-sm font-semibold text-gray-700 mb-1">
               Contact Phone <span className="text-red-500">*</span>
             </label>
-            <input type="tel" id="emergencyContactPhone" name="emergencyContactPhone" required
+            <input type="tel" id="emergencyContactPhone" name="emergencyContactPhone" defaultValue={prefill?.emergencyContactPhone} required
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand" />
           </div>
         </div>

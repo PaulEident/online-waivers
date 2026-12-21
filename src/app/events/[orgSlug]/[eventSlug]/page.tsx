@@ -42,6 +42,29 @@ export default async function EventWaiverPage({
     userMarketingOptIn = dbUser?.marketingOptIn ?? null;
   }
 
+  // Signed-in returning participants: prefill from their most recent waiver.
+  let prefill: Record<string, string> | undefined;
+  if (user && !existingWaiver) {
+    const last = await prisma.waiver.findFirst({
+      where: { userId: user.id },
+      orderBy: { signedAt: "desc" },
+      select: {
+        firstName: true, lastName: true, email: true, phone: true, dateOfBirth: true,
+        emergencyContactName: true, emergencyContactPhone: true,
+      },
+    });
+    const [first, ...rest] = (user.name || "").trim().split(/\s+/);
+    prefill = {
+      firstName: last?.firstName ?? first ?? "",
+      lastName: last?.lastName ?? rest.join(" "),
+      email: user.email ?? last?.email ?? "",
+      phone: last?.phone ?? "",
+      dateOfBirth: last?.dateOfBirth ? last.dateOfBirth.toISOString().slice(0, 10) : "",
+      emergencyContactName: last?.emergencyContactName ?? "",
+      emergencyContactPhone: last?.emergencyContactPhone ?? "",
+    };
+  }
+
   // Render waiver template with variables (escaped + sanitized)
   const renderedTemplate = renderWaiverTemplate(event);
 
@@ -161,6 +184,7 @@ export default async function EventWaiverPage({
               showMailchimpOptIn={event.org.mailchimpEnabled}
               isGuest={isGuest}
               showVolntirOptIn={!!user && userMarketingOptIn !== true}
+              prefill={prefill}
             />
           </div>
         )}
