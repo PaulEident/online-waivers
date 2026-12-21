@@ -10,6 +10,7 @@ import { verifyTurnstile } from "./turnstile";
 import { sanitizeHtml } from "./sanitize";
 import { renderWaiverTemplate } from "./waiver-render";
 import { createReceiptToken } from "./volunteer-session";
+import { recordAudit } from "./audit";
 import { rsvpState, resolveArrivalChoice, formatSlotLabel, type RsvpModeValue } from "./rsvp";
 import { parseFloating, floatingToInstant, isValidTimeZone } from "./dates";
 import { rateLimit, clientIp } from "./rate-limit";
@@ -230,7 +231,7 @@ export async function toggleMailchimp(orgId: string, enabled: boolean) {
 }
 
 export async function updateOrganization(orgId: string, data: { name?: string; waiverTemplate?: string; timezone?: string }) {
-  await requireOrgAccess(orgId);
+  const actor = await requireOrgAccess(orgId);
 
   // Explicit allowlist: server actions accept arbitrary JSON from the browser,
   // so never spread client data into a Prisma update (it would allow writing
@@ -250,12 +251,36 @@ export async function updateOrganization(orgId: string, data: { name?: string; w
     update.waiverTemplate = sanitizeHtml(data.waiverTemplate);
   }
 
+  const before = await prisma.organization.findUnique({
+    where: { id: orgId },
+    select: { name: true, timezone: true, waiverTemplate: true },
+  });
   await prisma.organization.update({
     where: { id: orgId },
     data: update,
   });
+  const changed = (Object.keys(update) as (keyof typeof update)[]).filter((k) => before && before[k] !== update[k]);
+  if (changed.length) {
+    await recordAudit({
+      orgId, actor, action: "org.update", targetType: "organization", targetId: orgId,
+      summary: `Changed ${changed.join(", ")}`,
+      // Keep the previous waiver template so a bad edit can be undone.
+      details: Object.fromEntries(changed.map((k) => [k, { from: before?.[k], to: update[k] }])),
+    });
+  }
   revalidatePath(`/admin/org/${orgId}`);
   return { success: true };
+}
+
+/** Recent audit entries for an org (owners/admins). Details are omitted. */
+export async function getOrgAuditLog(orgId: string, take: number = 50) {
+  await requireOrgAccess(orgId);
+  return prisma.auditLog.findMany({
+    where: { orgId },
+    orderBy: { createdAt: "desc" },
+    take: Math.min(Math.max(1, take), 200),
+    select: { id: true, action: true, summary: true, actorEmail: true, createdAt: true },
+  });
 }
 
 // ──────────────────────────────────────────
@@ -293,6 +318,7 @@ export async function addOrgMember(orgId: string, email: string, role: OrgRoleIn
   await prisma.orgMember.create({
     data: { userId: user.id, orgId, role },
   });
+  await recordAudit({ orgId, actor, action: "member.add", targetType: "user", targetId: user.id, summary: `Added ${user.email} as ${role}` });
   revalidatePath(`/admin/org/${orgId}/members`);
   return { success: true };
 }
@@ -311,6 +337,8 @@ export async function removeOrgMember(orgId: string, memberId: string) {
   }
 
   await prisma.orgMember.delete({ where: { id: member.id } });
+  const removed = await prisma.user.findUnique({ where: { id: member.userId }, select: { email: true } });
+  await recordAudit({ orgId, actor, action: "member.remove", targetType: "user", targetId: member.userId, summary: `Removed ${removed?.email ?? member.userId} (${member.role})` });
   revalidatePath(`/admin/org/${orgId}/members`);
   return { success: true };
 }
@@ -331,6 +359,8 @@ function generateShortCode(): string {
 const RSVP_MODES: RsvpModeValue[] = ["OFF", "OPTIONAL", "REQUIRED"];
 
 function checkEventTimes(date?: string | null, endDate?: string | null): string | null {
+  if (date && isNaN(parseFloating(date).getTime())) return "Invalid start date";
+  if (endDate && isNaN(parseFloating(endDate).getTime())) return "Invalid end date";
   if (date && endDate && parseFloating(endDate) <= parseFloating(date)) return "End time must be after the start time";
   return null;
 }
@@ -428,7 +458,7 @@ export async function deleteEvent(eventId: string) {
   });
   if (!event) return { error: "Event not found" };
 
-  await requireOrgAccess(event.orgId);
+  const actor = await requireOrgAccess(event.orgId);
 
   if (event._count.waivers > 0) {
     return { error: "Cannot delete an event that has signed waivers. Remove all waivers first." };
@@ -439,6 +469,11 @@ export async function deleteEvent(eventId: string) {
     prisma.checkIn.deleteMany({ where: { eventId } }),
     prisma.event.delete({ where: { id: eventId } }),
   ]);
+  await recordAudit({
+    orgId: event.orgId, actor, action: "event.delete", targetType: "event", targetId: eventId,
+    summary: `Deleted event "${event.name}"`,
+    details: { name: event.name, slug: event.slug, date: event.date, endDate: event.endDate, location: event.location },
+  });
 
   revalidatePath(`/admin/org/${event.orgId}/events`);
   redirect(`/admin/org/${event.orgId}/events`);
@@ -901,7 +936,18 @@ export async function deleteWaiver(waiverId: string) {
 
   // Signed waivers are legal records: only org owners/admins may delete them
   // (event managers can view but not delete).
-  await requireOrgAccess(waiver.event.orgId);
+  const actor = await requireOrgAccess(waiver.event.orgId);
+
+  // Archive the full record (incl. signature and hours) in the audit log first.
+  const [full, logs] = await Promise.all([
+    prisma.waiver.findUnique({ where: { id: waiverId } }),
+    prisma.volunteerTimeLog.findMany({ where: { waiverId } }),
+  ]);
+  await recordAudit({
+    orgId: waiver.event.orgId, actor, action: "waiver.delete", targetType: "waiver", targetId: waiverId,
+    summary: `Deleted waiver for ${full?.firstName} ${full?.lastName} <${full?.email}>`,
+    details: { waiver: full, volunteerTimeLogs: logs },
+  });
 
   await prisma.$transaction([
     prisma.volunteerTimeLog.deleteMany({ where: { waiverId } }),
@@ -919,7 +965,19 @@ export async function deleteEventWaivers(eventId: string) {
   });
   if (!event) return { error: "Event not found" };
 
-  await requireOrgAccess(event.orgId);
+  const actor = await requireOrgAccess(event.orgId);
+
+  // Archive before bulk delete. Signatures are dropped here to keep the entry a
+  // manageable size; everything else (names, contacts, snapshot) is kept.
+  const [all, logs] = await Promise.all([
+    prisma.waiver.findMany({ where: { eventId } }),
+    prisma.volunteerTimeLog.findMany({ where: { eventId } }),
+  ]);
+  await recordAudit({
+    orgId: event.orgId, actor, action: "waiver.delete_all", targetType: "event", targetId: eventId,
+    summary: `Deleted all ${all.length} waivers for an event`,
+    details: { waivers: all.map(({ signatureData: _sig, ...rest }) => ({ ...rest, signatureOmitted: !!_sig })), volunteerTimeLogs: logs },
+  });
 
   await prisma.$transaction([
     prisma.volunteerTimeLog.deleteMany({ where: { eventId } }),

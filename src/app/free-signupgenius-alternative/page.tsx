@@ -22,7 +22,8 @@ const comparison = [
   { feature: "Volunteer shift signups", volntir: "✓ Free", signupgenius: "Limited (free tier)" },
   { feature: "Digital liability waivers", volntir: "✓ Free", signupgenius: "✗" },
   { feature: "Volunteer hour tracking", volntir: "✓ Free", signupgenius: "✗" },
-  { feature: "QR code check-in", volntir: "✓ Free", signupgenius: "✗" },
+  { feature: "QR code waiver links + day-of check-in", volntir: "✓ Free", signupgenius: "✗" },
+  { feature: "Event RSVPs with arrival times", volntir: "✓ Free", signupgenius: "✗" },
   { feature: "Ad-free experience", volntir: "✓ Always", signupgenius: "✗ (free plan)" },
   { feature: "Built for nonprofits", volntir: "✓ Yes", signupgenius: "Partial" },
 ];

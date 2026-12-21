@@ -17,6 +17,7 @@ import {
 } from "./email";
 import { parseFloating, nowFloating } from "./dates";
 import { rateLimit } from "./rate-limit";
+import { recordAudit } from "./audit";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -83,7 +84,7 @@ async function emailSummary(slot: LoadedSlot, email: string, signerName: string,
 export async function adminAddSignup(slotId: string, emailInput: string, familyMemberInput: string = "") {
   const slot = await loadSlot(slotId);
   if (!slot) return { error: "Slot not found" };
-  await requireOrgAccess(slot.shift.event.orgId);
+  const actor = await requireOrgAccess(slot.shift.event.orgId);
 
   const email = emailInput.trim().toLowerCase();
   if (!EMAIL_RE.test(email)) return { error: "Enter a valid email" };
@@ -97,6 +98,10 @@ export async function adminAddSignup(slotId: string, emailInput: string, familyM
       placeSignup(tx, { slotId, maxVolunteers: slot.maxVolunteers, email, volunteerName: profile.name, familyMemberName })
     );
     await emailSummary(slot, email, profile.name, familyMemberName || profile.name, r.status);
+    await recordAudit({
+      orgId: slot.shift.event.orgId, actor, action: "signup.add", targetType: "slot", targetId: slotId,
+      summary: `Added ${familyMemberName || profile.name} <${email}> to ${slot.shift.title} (${r.status.toLowerCase()})`,
+    });
     revalidateEvent(slot);
     return { success: true, status: r.status };
   } catch (e) {
@@ -112,7 +117,7 @@ export async function adminRemoveSignup(signupId: string, notify: boolean = true
   if (!signup) return { error: "Signup not found" };
   const slot = await loadSlot(signup.slotId);
   if (!slot) return { error: "Slot not found" };
-  await requireOrgAccess(slot.shift.event.orgId);
+  const actor = await requireOrgAccess(slot.shift.event.orgId);
 
   const tz = slot.shift.event.org.timezone;
   const promoted = await serializable(async (tx) => {
@@ -125,6 +130,10 @@ export async function adminRemoveSignup(signupId: string, notify: boolean = true
     return fillOpenSpots(tx, slot.id, started ? 0 : slot.maxVolunteers);
   });
   if (promoted === null) return { error: "Already removed" };
+  await recordAudit({
+    orgId: slot.shift.event.orgId, actor, action: "signup.remove", targetType: "signup", targetId: signupId,
+    summary: `Removed ${signup.familyMemberName || signup.volunteerName} <${signup.volunteerEmail}> from ${slot.shift.title}`,
+  });
 
   if (notify) {
     try {
@@ -155,7 +164,7 @@ export async function adminMoveSignup(signupId: string, targetSlotId: string) {
   const [from, to] = await Promise.all([loadSlot(signup.slotId), loadSlot(targetSlotId)]);
   if (!from || !to) return { error: "Slot not found" };
   if (from.shift.event.id !== to.shift.event.id) return { error: "Slots must be in the same event" };
-  await requireOrgAccess(from.shift.event.orgId);
+  const actor = await requireOrgAccess(from.shift.event.orgId);
 
   const tz = from.shift.event.org.timezone;
   try {
@@ -177,6 +186,10 @@ export async function adminMoveSignup(signupId: string, targetSlotId: string) {
     });
     await emailSummary(to, signup.volunteerEmail, signup.volunteerName, signup.familyMemberName || signup.volunteerName, placed.status);
     await emailPromoted(from.id, promoted);
+    await recordAudit({
+      orgId: from.shift.event.orgId, actor, action: "signup.move", targetType: "signup", targetId: signupId,
+      summary: `Moved ${signup.familyMemberName || signup.volunteerName} <${signup.volunteerEmail}> to ${to.shift.title} (${placed.status.toLowerCase()})`,
+    });
     revalidateEvent(from);
     return { success: true, status: placed.status };
   } catch (e) {
@@ -203,14 +216,10 @@ export async function rescheduleShift(shiftId: string, newStart: string, notify:
     },
   });
   if (!shift) return { error: "Shift not found" };
-  await requireOrgAccess(shift.event.orgId);
+  const actor = await requireOrgAccess(shift.event.orgId);
 
-  let start: Date;
-  try {
-    start = parseFloating(newStart);
-  } catch {
-    return { error: "Invalid start time" };
-  }
+  const start = parseFloating(newStart);
+  if (isNaN(start.getTime())) return { error: "Invalid start time" };
   const delta = start.getTime() - shift.startTime.getTime();
   if (delta === 0) return { success: true };
   const shiftBy = (d: Date) => new Date(d.getTime() + delta);
@@ -262,6 +271,10 @@ export async function rescheduleShift(shiftId: string, newStart: string, notify:
     }
   }
 
+  await recordAudit({
+    orgId: shift.event.orgId, actor, action: "shift.reschedule", targetType: "shift", targetId: shift.id,
+    summary: `Moved "${shift.title}" from ${shift.startTime.toISOString().slice(0, 16)} to ${newStart} (${notified} emailed)`,
+  });
   revalidatePath(`/admin/org/${shift.event.orgId}/events/${shift.event.id}`);
   return { success: true, notified };
 }
@@ -335,6 +348,11 @@ export async function messageEventVolunteers(
       failed++;
     }
   }
+  await recordAudit({
+    orgId: event.orgId, actor: user, action: "message.send", targetType: "event", targetId: eventId,
+    summary: `Messaged ${sent} volunteer(s): "${subject}"${failed ? ` (${failed} failed)` : ""}`,
+    details: { subject, body, shiftId: data.shiftId ?? null, includeWaitlist: !!data.includeWaitlist },
+  });
   return { success: true, sent, failed };
 }
 
@@ -370,11 +388,8 @@ export async function duplicateEvent(eventId: string, data: { name: string; slug
 
   let newDate: Date | null = source.date;
   if (data.date) {
-    try {
-      newDate = parseFloating(data.date);
-    } catch {
-      return { error: "Invalid date" };
-    }
+    newDate = parseFloating(data.date);
+    if (isNaN(newDate.getTime())) return { error: "Invalid date" };
   }
   const delta = source.date && newDate ? newDate.getTime() - source.date.getTime() : 0;
   const move = (d: Date) => new Date(d.getTime() + delta);

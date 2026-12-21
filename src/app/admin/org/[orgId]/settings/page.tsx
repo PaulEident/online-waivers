@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { updateOrganization, getOrganization } from "@/lib/actions";
 import { US_TIMEZONES, DEFAULT_TIMEZONE } from "@/lib/dates";
+import OrgActivityLog from "@/components/OrgActivityLog";
 import { getVolunteerTimeConfig, updateVolunteerTimeConfig } from "@/lib/volunteer-actions";
 import Link from "next/link";
 import WaiverEditor from "@/components/WaiverEditor";
@@ -244,6 +245,9 @@ export default function OrgSettingsPage() {
             </Link>
           </div>
         </form>
+        <div className="mt-6">
+          <OrgActivityLog orgId={orgId} />
+        </div>
       </div>
     </main>
   );
