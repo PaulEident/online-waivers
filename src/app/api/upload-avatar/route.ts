@@ -43,8 +43,11 @@ export async function POST(request: NextRequest) {
   }
 
   // Upload new avatar
-  const blob = await put(`avatars/${session.user.id}/${file.name}`, file, {
+  // Server-generated name: never trust the client's file name in a storage path.
+  const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+  const blob = await put(`avatars/${session.user.id}/avatar.${ext}`, file, {
     access: "public",
+    addRandomSuffix: true,
   });
 
   // Update user record

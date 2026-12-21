@@ -8,8 +8,12 @@ import { headers } from "next/headers";
 import bcrypt from "bcryptjs";
 import { verifyTurnstile } from "./turnstile";
 import { sanitizeHtml } from "./sanitize";
+import { renderWaiverTemplate } from "./waiver-render";
+import { rateLimit, clientIp } from "./rate-limit";
 import crypto from "crypto";
 import { sendPasswordResetEmail, sendWaiverConfirmationEmail, subscribeToResendAudience } from "./email";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // ──────────────────────────────────────────
 // Auth helpers
@@ -83,7 +87,17 @@ export async function signUp(data: {
     return { error: "Verification failed. Please try again." };
   }
 
-  const existing = await prisma.user.findUnique({ where: { email: data.email } });
+  const email = (data.email || "").trim().toLowerCase();
+  if (!EMAIL_RE.test(email) || email.length > 254) return { error: "Please enter a valid email address" };
+  if (typeof data.password !== "string" || data.password.length < 8 || data.password.length > 200) {
+    return { error: "Password must be at least 8 characters" };
+  }
+  if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 200) {
+    return { error: "Please enter your name" };
+  }
+  data = { ...data, email, name: data.name.trim() };
+
+  const existing = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });
   if (existing) return { error: "An account with this email already exists" };
 
   const hashedPassword = await bcrypt.hash(data.password, 10);
@@ -215,15 +229,23 @@ export async function toggleMailchimp(orgId: string, enabled: boolean) {
 export async function updateOrganization(orgId: string, data: { name?: string; waiverTemplate?: string }) {
   await requireOrgAccess(orgId);
 
-  // Sanitize waiver template HTML to prevent stored XSS
-  const sanitizedData = { ...data };
-  if (sanitizedData.waiverTemplate) {
-    sanitizedData.waiverTemplate = sanitizeHtml(sanitizedData.waiverTemplate);
+  // Explicit allowlist: server actions accept arbitrary JSON from the browser,
+  // so never spread client data into a Prisma update (it would allow writing
+  // relations like `events: { connect: ... }` or super-admin-only flags).
+  const update: { name?: string; waiverTemplate?: string } = {};
+  if (typeof data?.name === "string") {
+    const name = data.name.trim();
+    if (!name || name.length > 200) return { error: "Organization name must be 1–200 characters" };
+    update.name = name;
+  }
+  if (typeof data?.waiverTemplate === "string") {
+    if (data.waiverTemplate.length > 200_000) return { error: "Waiver template is too long" };
+    update.waiverTemplate = sanitizeHtml(data.waiverTemplate);
   }
 
   await prisma.organization.update({
     where: { id: orgId },
-    data: sanitizedData,
+    data: update,
   });
   revalidatePath(`/admin/org/${orgId}`);
   return { success: true };
@@ -233,10 +255,27 @@ export async function updateOrganization(orgId: string, data: { name?: string; w
 // Org Members
 // ──────────────────────────────────────────
 
-export async function addOrgMember(orgId: string, email: string, role: "OWNER" | "ADMIN" | "EVENT_MANAGER") {
-  await requireOrgAccess(orgId);
+const ORG_ROLES = ["OWNER", "ADMIN", "EVENT_MANAGER"] as const;
+type OrgRoleInput = (typeof ORG_ROLES)[number];
 
-  const user = await prisma.user.findUnique({ where: { email } });
+/** True when the current user may grant/remove the OWNER role in this org. */
+async function canManageOwners(orgId: string, user: { id: string; role: string }) {
+  if (user.role === "SUPER_ADMIN") return true;
+  const me = await prisma.orgMember.findUnique({ where: { userId_orgId: { userId: user.id, orgId } } });
+  return me?.role === "OWNER";
+}
+
+export async function addOrgMember(orgId: string, email: string, role: OrgRoleInput) {
+  const actor = await requireOrgAccess(orgId);
+
+  if (!ORG_ROLES.includes(role)) return { error: "Invalid role" };
+  if (role === "OWNER" && !(await canManageOwners(orgId, actor))) {
+    return { error: "Only an owner can add another owner" };
+  }
+
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: (email || "").trim(), mode: "insensitive" } },
+  });
   if (!user) return { error: "No user found with that email" };
 
   const existing = await prisma.orgMember.findUnique({
@@ -252,9 +291,19 @@ export async function addOrgMember(orgId: string, email: string, role: "OWNER" |
 }
 
 export async function removeOrgMember(orgId: string, memberId: string) {
-  await requireOrgAccess(orgId);
+  const actor = await requireOrgAccess(orgId);
 
-  await prisma.orgMember.delete({ where: { id: memberId } });
+  // Scope to this org: an admin of org A must not delete members of org B.
+  const member = await prisma.orgMember.findFirst({ where: { id: memberId, orgId } });
+  if (!member) return { error: "Member not found" };
+
+  if (member.role === "OWNER") {
+    if (!(await canManageOwners(orgId, actor))) return { error: "Only an owner can remove an owner" };
+    const ownerCount = await prisma.orgMember.count({ where: { orgId, role: "OWNER" } });
+    if (ownerCount <= 1) return { error: "An organization must keep at least one owner" };
+  }
+
+  await prisma.orgMember.delete({ where: { id: member.id } });
   revalidatePath(`/admin/org/${orgId}/members`);
   return { success: true };
 }
@@ -478,7 +527,9 @@ interface WaiverInput {
   signatureType: "draw" | "type";
   signatureData: string;
   electronicConsent: boolean;
+  /** Ignored: the signed text is rendered on the server (see renderWaiverTemplate). */
   waiverContentSnapshot?: string;
+  turnstileToken?: string;
   mailchimpOptIn: boolean;
   isVolunteer: boolean;
   volunteerHours?: number;
@@ -486,9 +537,51 @@ interface WaiverInput {
   volntirMarketingOptIn?: boolean;
 }
 
+const MAX_SIGNATURE_BYTES = 500_000;
+
+function validateWaiverInput(data: WaiverInput): string | null {
+  const req = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
+  if (!req(data.firstName, 100) || !req(data.lastName, 100)) return "Please enter your first and last name.";
+  if (!req(data.email, 254) || !EMAIL_RE.test(data.email.trim())) return "Please enter a valid email address.";
+  if (data.phone && (typeof data.phone !== "string" || data.phone.length > 40)) return "Phone number is too long.";
+  if (!req(data.emergencyContactName, 200) || !req(data.emergencyContactPhone, 40)) return "Emergency contact is required.";
+  const dob = new Date(data.dateOfBirth);
+  if (isNaN(dob.getTime())) return "Please enter a valid date of birth.";
+  const eighteen = new Date(dob);
+  eighteen.setFullYear(eighteen.getFullYear() + 18);
+  if (eighteen > new Date()) return "You must be 18 or older to sign this waiver.";
+  if (data.signatureType !== "draw" && data.signatureType !== "type") return "Invalid signature.";
+  if (!req(data.signatureData, MAX_SIGNATURE_BYTES)) return "Signature is required.";
+  if (data.electronicConsent !== true) return "You must consent to sign electronically.";
+  if (!Array.isArray(data.familyMembers) || data.familyMembers.length > 20) return "Too many family members.";
+  for (const fm of data.familyMembers) {
+    if (!req(fm.firstName, 100) || !req(fm.lastName, 100)) return "Each family member needs a first and last name.";
+    if (!Number.isInteger(fm.age) || fm.age < 0 || fm.age > 17) return "Family member ages must be 0–17.";
+    if (!req(fm.relationship, 50)) return "Each family member needs a relationship.";
+  }
+  if (data.volunteerHours !== undefined && (typeof data.volunteerHours !== "number" || data.volunteerHours < 0 || data.volunteerHours > 24)) {
+    return "Expected volunteer hours must be between 0 and 24.";
+  }
+  return null;
+}
+
 export async function submitWaiver(data: WaiverInput) {
   const session = await auth();
   const userId = session?.user?.id || null;
+
+  const invalid = validateWaiverInput(data);
+  if (invalid) return { error: invalid };
+  data = { ...data, email: data.email.trim().toLowerCase() };
+
+  // Abuse protection: per-IP rate limit, and Turnstile for guests (signed-in
+  // users are already authenticated).
+  const ip = await clientIp();
+  if (!(await rateLimit(`waiver:${ip}`, 30, 3600))) {
+    return { error: "Too many waivers submitted from this connection. Please try again later." };
+  }
+  if (!userId && !(data.turnstileToken && (await verifyTurnstile(data.turnstileToken)))) {
+    return { error: "Verification failed. Please complete the security check and try again." };
+  }
 
   // Check for existing waiver by authenticated user
   if (userId) {
@@ -512,12 +605,13 @@ export async function submitWaiver(data: WaiverInput) {
 
   // Capture IP address and user agent for audit trail
   const headersList = await headers();
-  const ipAddress = headersList.get("x-forwarded-for")?.split(",")[0]?.trim()
-    || headersList.get("x-real-ip")
-    || "unknown";
+  const ipAddress = ip;
   const userAgent = headersList.get("user-agent") || "unknown";
 
   const isGuest = !userId;
+
+  // The legal record is the text the server rendered — never client-supplied HTML.
+  const waiverContentSnapshot = renderWaiverTemplate(event);
 
   const createdWaiver = await prisma.waiver.create({
     data: {
@@ -535,7 +629,7 @@ export async function submitWaiver(data: WaiverInput) {
       ipAddress,
       userAgent,
       electronicConsent: data.electronicConsent,
-      waiverContentSnapshot: data.waiverContentSnapshot ? sanitizeHtml(data.waiverContentSnapshot) : null,
+      waiverContentSnapshot,
       mailchimpOptIn: data.mailchimpOptIn,
       isVolunteer: data.isVolunteer,
       volunteerHours: data.isVolunteer && data.volunteerHours ? data.volunteerHours : null,
@@ -580,7 +674,7 @@ export async function submitWaiver(data: WaiverInput) {
       new Date(),
       data.familyMembers.length,
       isGuest,
-      data.waiverContentSnapshot || undefined,
+      waiverContentSnapshot,
       data.familyMembers.length > 0 ? data.familyMembers.map((fm) => ({
         firstName: fm.firstName,
         lastName: fm.lastName,
@@ -720,6 +814,9 @@ export async function verifyVolunteerHours(waiverId: string, hours: number) {
   });
   if (!waiver) return { error: "Waiver not found" };
   if (!waiver.isVolunteer) return { error: "This waiver is not marked as volunteer" };
+  if (typeof hours !== "number" || !Number.isFinite(hours) || hours < 0 || hours > 1000) {
+    return { error: "Hours must be between 0 and 1000" };
+  }
 
   await requireEventAccess(waiver.eventId);
 
@@ -768,7 +865,9 @@ export async function deleteWaiver(waiverId: string) {
   });
   if (!waiver) return { error: "Waiver not found" };
 
-  await requireEventAccess(waiver.eventId);
+  // Signed waivers are legal records: only org owners/admins may delete them
+  // (event managers can view but not delete).
+  await requireOrgAccess(waiver.event.orgId);
 
   await prisma.$transaction([
     prisma.volunteerTimeLog.deleteMany({ where: { waiverId } }),
@@ -851,8 +950,14 @@ export async function requestPasswordReset(data: { email: string; turnstileToken
   // Always return success to prevent email enumeration
   const successMsg = "If an account exists with that email, we've sent a password reset link.";
 
-  const user = await prisma.user.findUnique({ where: { email: data.email } });
+  if (!(await rateLimit(`pwreset:${await clientIp()}`, 10, 3600))) return { success: true, message: successMsg };
+
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: (data.email || "").trim(), mode: "insensitive" } },
+  });
   if (!user || !user.password) return { success: true, message: successMsg };
+  // Use the stored address for the token + link so later lookups match exactly.
+  data = { ...data, email: user.email };
 
   // Delete any existing reset tokens for this email
   await prisma.verificationToken.deleteMany({ where: { identifier: data.email } });

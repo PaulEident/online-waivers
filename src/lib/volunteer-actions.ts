@@ -457,6 +457,7 @@ export async function reopenTimeLog(orgId: string, timeLogId: string) {
 // ──────────────────────────────────────────
 
 export async function getVolunteerTimeConfig(orgId: string) {
+  await requireOrgAccess(orgId);
   return prisma.volunteerTimeConfig.findUnique({
     where: { organizationId: orgId },
   });
@@ -468,12 +469,22 @@ export async function updateVolunteerTimeConfig(
 ) {
   await requireOrgAccess(orgId);
 
+  // Explicit allowlist — never spread client data into Prisma.
+  const update: { autoExpireHours?: number; requireApproval?: boolean; enabled?: boolean } = {};
+  if (data?.autoExpireHours !== undefined) {
+    const h = Number(data.autoExpireHours);
+    if (!Number.isInteger(h) || h < 1 || h > 72) return { error: "Auto-expire must be 1–72 hours" };
+    update.autoExpireHours = h;
+  }
+  if (typeof data?.requireApproval === "boolean") update.requireApproval = data.requireApproval;
+  if (typeof data?.enabled === "boolean") update.enabled = data.enabled;
+
   await prisma.volunteerTimeConfig.upsert({
     where: { organizationId: orgId },
-    update: data,
+    update,
     create: {
       organizationId: orgId,
-      ...data,
+      ...update,
     },
   });
 

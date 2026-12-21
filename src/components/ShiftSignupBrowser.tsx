@@ -43,28 +43,26 @@ export default function ShiftSignupBrowser({
 
   const fetchShifts = useCallback(async () => {
     setLoading(true);
-    const result = await getOrgUpcomingShifts(orgId);
+    const result = await getOrgUpcomingShifts(orgId, volunteerEmail);
     setShifts(result);
     setLoading(false);
-  }, [orgId]);
+  }, [orgId, volunteerEmail]);
 
   useEffect(() => {
     fetchShifts();
   }, [fetchShifts]);
 
   function isSignedUp(slotId: string, familyMemberName: string = ""): boolean {
-    const shift = shifts.find((s) => s.slots.some((slot) => slot.id === slotId));
-    if (!shift) return false;
-    const slot = shift.slots.find((s) => s.id === slotId);
-    if (!slot) return false;
-    return slot.signups.some(
-      (s) => s.volunteerEmail === volunteerEmail.toLowerCase() && (s.familyMemberName || "") === familyMemberName
-    );
+    for (const shift of shifts) {
+      const slot = shift.slots.find((s) => s.id === slotId);
+      if (slot) return slot.mySignups.includes(familyMemberName);
+    }
+    return false;
   }
 
   function getSlotStatus(slot: ShiftData["slots"][number]) {
-    const confirmed = slot.signups.filter((s) => s.status === "CONFIRMED").length;
-    const waitlisted = slot.signups.filter((s) => s.status === "WAITLISTED").length;
+    const confirmed = slot.confirmedCount;
+    const waitlisted = slot.waitlistCount;
     const spotsLeft = slot.maxVolunteers - confirmed;
     return { confirmed, waitlisted, spotsLeft };
   }

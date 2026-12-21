@@ -225,7 +225,9 @@ model Waiver {
   hoursVerifiedAt DateTime?
   hoursVerifiedBy String?
 
-  user  User?  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // SetNull (not Cascade): deleting a user account must never delete the
+  // signed waiver, which is the organization's legal record.
+  user  User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
   event Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
   volunteerTimeLogs VolunteerTimeLog[]
 
@@ -383,4 +385,17 @@ model VolunteerSlotSignup {
   @@unique([slotId, volunteerEmail, familyMemberName])
   @@index([volunteerEmail])
   @@index([slotId, status])
+}
+
+// ──────────────────────────────────────────
+// Abuse protection
+// ──────────────────────────────────────────
+
+// Fixed-window rate limit counters (see src/lib/rate-limit.ts).
+model RateLimit {
+  key         String   @id
+  count       Int
+  windowStart DateTime
+
+  @@index([windowStart])
 }

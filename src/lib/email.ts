@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { escapeHtml as esc } from "./sanitize";
 
 const resend = new Resend(process.env.RESEND_API_KEY || "re_placeholder");
 
@@ -106,7 +107,7 @@ export async function sendVolunteerHoursEmail(
     const timeOut = entry.clockOut.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
     return `
       <tr>
-        <td style="padding: 8px 12px; border-bottom: 1px solid #E5E7EB; color: #111827; font-size: 14px;">${who}</td>
+        <td style="padding: 8px 12px; border-bottom: 1px solid #E5E7EB; color: #111827; font-size: 14px;">${esc(who)}</td>
         <td style="padding: 8px 12px; border-bottom: 1px solid #E5E7EB; color: #6B7280; font-size: 14px;">${dateStr}</td>
         <td style="padding: 8px 12px; border-bottom: 1px solid #E5E7EB; color: #6B7280; font-size: 14px;">${timeIn} — ${timeOut}</td>
         <td style="padding: 8px 12px; border-bottom: 1px solid #E5E7EB; color: #111827; font-weight: 600; font-size: 14px;">${duration}</td>
@@ -123,7 +124,7 @@ export async function sendVolunteerHoursEmail(
           <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">Volunteer Hours Logged</h1>
         </div>
         <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          Hi ${primaryName}, volunteer hours have been logged at <strong>${orgName}</strong>.
+          Hi ${esc(primaryName)}, volunteer hours have been logged at <strong>${esc(orgName)}</strong>.
         </p>
         <table style="width: 100%; border-collapse: collapse; margin: 24px 0; background: #F9FAFB; border-radius: 8px; overflow: hidden;">
           <thead>
@@ -172,7 +173,7 @@ export async function sendAdminVolunteerNotificationEmail(
           <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">Volunteer Hours to Review</h1>
         </div>
         <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          <strong>${names}</strong> logged <strong>${totalDuration}</strong> on ${dateStr} for <strong>${orgName}</strong>.
+          <strong>${esc(names)}</strong> logged <strong>${totalDuration}</strong> on ${dateStr} for <strong>${esc(orgName)}</strong>.
         </p>
         <div style="text-align: center; margin: 32px 0;">
           <a href="${reviewUrl}" style="display: inline-block; background-color: #ea580c; color: white; font-weight: 600; font-size: 15px; padding: 12px 32px; border-radius: 8px; text-decoration: none;">
@@ -180,7 +181,7 @@ export async function sendAdminVolunteerNotificationEmail(
           </a>
         </div>
         <p style="color: #9CA3AF; font-size: 13px; line-height: 1.5;">
-          You're receiving this because you're an admin of ${orgName} on Volntir.
+          You're receiving this because you're an admin of ${esc(orgName)} on Volntir.
         </p>
         <hr style="border: none; border-top: 1px solid #E5E7EB; margin: 32px 0;" />
         <p style="color: #9CA3AF; font-size: 12px;">
@@ -227,11 +228,11 @@ export async function sendShiftSignupConfirmationEmail(
           <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">You're Confirmed!</h1>
         </div>
         <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          Hi ${volunteerName}, you're signed up for a shift at <strong>${eventName}</strong> hosted by <strong>${orgName}</strong>.
+          Hi ${esc(volunteerName)}, you're signed up for a shift at <strong>${esc(eventName)}</strong> hosted by <strong>${esc(orgName)}</strong>.
         </p>
         <div style="background-color: #F3F4F6; border-radius: 8px; padding: 16px; margin: 24px 0;">
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Shift</p>
-          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${shiftTitle}</p>
+          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${esc(shiftTitle)}</p>
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">When</p>
           <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0;">${formatSlotTime(slotStart, slotEnd)}</p>
         </div>
@@ -272,11 +273,11 @@ export async function sendWaitlistNotificationEmail(
           <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">You're on the Waitlist</h1>
         </div>
         <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          Hi ${volunteerName}, the shift is currently full, but you've been added to the waitlist for <strong>${eventName}</strong> hosted by <strong>${orgName}</strong>. We'll notify you if a spot opens up.
+          Hi ${esc(volunteerName)}, the shift is currently full, but you've been added to the waitlist for <strong>${esc(eventName)}</strong> hosted by <strong>${esc(orgName)}</strong>. We'll notify you if a spot opens up.
         </p>
         <div style="background-color: #FFF7ED; border: 1px solid #FFEDD5; border-radius: 8px; padding: 16px; margin: 24px 0;">
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Shift</p>
-          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${shiftTitle}</p>
+          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${esc(shiftTitle)}</p>
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">When</p>
           <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0;">${formatSlotTime(slotStart, slotEnd)}</p>
         </div>
@@ -314,11 +315,11 @@ export async function sendWaitlistPromotionEmail(
           <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">A Spot Opened Up!</h1>
         </div>
         <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          Great news, ${volunteerName}! A spot opened up and you've been confirmed for a shift at <strong>${eventName}</strong> hosted by <strong>${orgName}</strong>.
+          Great news, ${esc(volunteerName)}! A spot opened up and you've been confirmed for a shift at <strong>${esc(eventName)}</strong> hosted by <strong>${esc(orgName)}</strong>.
         </p>
         <div style="background-color: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 8px; padding: 16px; margin: 24px 0;">
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Shift</p>
-          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${shiftTitle}</p>
+          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${esc(shiftTitle)}</p>
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">When</p>
           <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0;">${formatSlotTime(slotStart, slotEnd)}</p>
         </div>
@@ -356,11 +357,11 @@ export async function sendShiftCancellationEmail(
           <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">Shift Cancelled</h1>
         </div>
         <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          Hi ${volunteerName}, a shift you were signed up for at <strong>${eventName}</strong> hosted by <strong>${orgName}</strong> has been cancelled by the organizer.
+          Hi ${esc(volunteerName)}, a shift you were signed up for at <strong>${esc(eventName)}</strong> hosted by <strong>${esc(orgName)}</strong> has been cancelled by the organizer.
         </p>
         <div style="background-color: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 16px; margin: 24px 0;">
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Shift</p>
-          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${shiftTitle}</p>
+          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 12px 0;">${esc(shiftTitle)}</p>
           <p style="color: #6B7280; font-size: 13px; margin: 0 0 4px 0;">Was scheduled for</p>
           <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0;">${formatSlotTime(slotStart, slotEnd)}</p>
         </div>
@@ -397,7 +398,7 @@ export async function sendWaiverConfirmationEmail(
   const familyDetailSection = familyMembersDetail && familyMembersDetail.length > 0
     ? `<div style="background-color: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 8px; padding: 16px; margin: 16px 0;">
         <p style="color: #6B7280; font-size: 13px; margin: 0 0 8px 0; font-weight: 600;">Family Members Covered</p>
-        ${familyMembersDetail.map((fm) => `<p style="color: #111827; font-size: 14px; margin: 4px 0;">Signed as ${fm.relationship} of ${fm.firstName} ${fm.lastName}</p>`).join("")}
+        ${familyMembersDetail.map((fm) => `<p style="color: #111827; font-size: 14px; margin: 4px 0;">Signed as ${esc(fm.relationship)} of ${esc(fm.firstName)} ${esc(fm.lastName)}</p>`).join("")}
       </div>`
     : "";
 
@@ -421,7 +422,7 @@ export async function sendWaiverConfirmationEmail(
           <h1 style="font-size: 24px; font-weight: bold; color: #111827; margin: 0;">Waiver Confirmed</h1>
         </div>
         <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
-          Hi ${firstName}, your waiver for <strong>${eventName}</strong> hosted by <strong>${orgName}</strong> has been signed successfully.
+          Hi ${esc(firstName)}, your waiver for <strong>${esc(eventName)}</strong> hosted by <strong>${esc(orgName)}</strong> has been signed successfully.
         </p>
         ${familyLine}
         ${familyDetailSection}

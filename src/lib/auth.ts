@@ -50,8 +50,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const token = credentials.turnstileToken as string;
         if (!token || !(await verifyTurnstile(token))) return null;
 
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email as string },
+        const user = await prisma.user.findFirst({
+          where: { email: { equals: (credentials.email as string).trim(), mode: "insensitive" } },
           select: { id: true, name: true, email: true, image: true, password: true },
         });
 
@@ -93,14 +93,19 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           });
           token.role = dbUser?.role || "USER";
           token.needsWelcome = dbUser?.marketingOptIn === null;
+          token.roleCheckedAt = Date.now();
         } catch {
           // Edge runtime - can't use Prisma, use cached role
           token.role = "USER";
         }
       }
 
-      // On update trigger (e.g. after role/profile change), refresh from DB
-      if (trigger === "update" && token.id) {
+      // Refresh role from the DB on explicit update, and at most every 5 minutes
+      // otherwise, so demoted admins lose access without waiting for the
+      // 30-day session to expire. (Fails silently in the Edge runtime.)
+      const ROLE_TTL_MS = 5 * 60 * 1000;
+      const stale = !user && token.id && Date.now() - ((token.roleCheckedAt as number) || 0) > ROLE_TTL_MS;
+      if ((trigger === "update" || stale) && token.id) {
         try {
           const dbUser = await prisma.user.findUnique({
             where: { id: token.id as string },
@@ -110,6 +115,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           token.picture = dbUser?.image;
           token.name = dbUser?.name;
           token.needsWelcome = dbUser?.marketingOptIn === null;
+          token.roleCheckedAt = Date.now();
         } catch {
           // Edge runtime fallback
         }

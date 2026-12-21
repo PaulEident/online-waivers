@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import SignaturePad from "./SignaturePad";
 import FamilyMembers, { FamilyMember } from "./FamilyMembers";
 import { submitWaiver } from "@/lib/actions";
+import Turnstile from "./Turnstile";
 
 interface EventWaiverFormProps {
   eventId: string;
@@ -26,6 +27,7 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
   const [volunteerHours, setVolunteerHours] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const [turnstileToken, setTurnstileToken] = useState("");
 
   const handleSignatureChange = useCallback(
     (type: "draw" | "type", data: string) => {
@@ -86,6 +88,7 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
     if (!signatureData) validationErrors.push("Signature is required");
     if (!agreed) validationErrors.push("You must agree to the waiver terms");
     if (!electronicConsent) validationErrors.push("You must consent to sign electronically");
+    if (isGuest && !turnstileToken) validationErrors.push("Please complete the security check above the submit button");
 
     if (validationErrors.length > 0) {
       setErrors(validationErrors);
@@ -107,7 +110,7 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
         signatureType,
         signatureData,
         electronicConsent,
-        waiverContentSnapshot: renderedTemplate,
+        turnstileToken: isGuest ? turnstileToken : undefined,
         mailchimpOptIn,
         isVolunteer,
         volunteerHours: isVolunteer && volunteerHours ? parseFloat(volunteerHours) : undefined,
@@ -369,6 +372,11 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
 
       {/* Submit */}
       <div className="pt-4">
+        {isGuest && (
+          <div className="flex justify-center mb-4">
+            <Turnstile onVerify={setTurnstileToken} />
+          </div>
+        )}
         <button
           type="submit"
           disabled={submitting}

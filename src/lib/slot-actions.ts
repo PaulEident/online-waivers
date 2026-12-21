@@ -639,8 +639,9 @@ export async function getVolunteerSlotSignups(orgId: string, email: string) {
   });
 }
 
-export async function getOrgUpcomingShifts(orgId: string) {
-  return prisma.volunteerShift.findMany({
+export async function getOrgUpcomingShifts(orgId: string, email?: string) {
+  const viewer = (email || "").trim().toLowerCase();
+  const shifts = await prisma.volunteerShift.findMany({
     where: {
       event: { orgId },
       slots: {
@@ -657,11 +658,9 @@ export async function getOrgUpcomingShifts(orgId: string) {
           signups: {
             where: { status: { not: "CANCELLED" } },
             select: {
-              id: true,
               status: true,
               volunteerEmail: true,
               familyMemberName: true,
-              waitlistPosition: true,
             },
           },
         },
@@ -670,5 +669,26 @@ export async function getOrgUpcomingShifts(orgId: string) {
     },
     orderBy: { startTime: "asc" },
   });
-}
 
+  // Public-safe shape: counts only, plus which people on the viewer's own
+  // waiver are signed up. Never return other volunteers' emails or IDs.
+  return shifts.map((shift) => ({
+    id: shift.id,
+    title: shift.title,
+    description: shift.description,
+    startTime: shift.startTime,
+    endTime: shift.endTime,
+    event: shift.event,
+    slots: shift.slots.map((slot) => ({
+      id: slot.id,
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      maxVolunteers: slot.maxVolunteers,
+      confirmedCount: slot.signups.filter((x) => x.status === "CONFIRMED").length,
+      waitlistCount: slot.signups.filter((x) => x.status === "WAITLISTED").length,
+      mySignups: viewer
+        ? slot.signups.filter((x) => x.volunteerEmail === viewer).map((x) => x.familyMemberName || "")
+        : [],
+    })),
+  }));
+}

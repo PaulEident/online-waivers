@@ -24,6 +24,17 @@ export function sanitizeHtml(dirty: string): string {
   return sanitize(dirty, {
     allowedTags: ALLOWED_TAGS,
     allowedAttributes: ALLOWED_ATTRIBUTES,
+    // Only harmless text styling — no positioning/overlays (clickjacking),
+    // no url() backgrounds.
+    allowedStyles: {
+      "*": {
+        "text-align": [/^(left|right|center|justify)$/],
+        "font-weight": [/^(normal|bold|[1-9]00)$/],
+        "font-style": [/^(normal|italic)$/],
+        "text-decoration": [/^(none|underline|line-through)$/],
+        color: [/^#[0-9a-f]{3,8}$/i, /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/i],
+      },
+    },
   });
 }
 
