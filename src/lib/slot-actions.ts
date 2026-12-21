@@ -11,12 +11,88 @@ import {
 } from "./email";
 import { getVerifiedVolunteerEmail } from "./volunteer-session";
 import { getVolunteerProfile, matchFamilyMember } from "./volunteer-profile";
+import { nowFloating, parseFloating } from "./dates";
+import { Prisma } from "@prisma/client";
 
 // ──────────────────────────────────────────
 // Types
 // ──────────────────────────────────────────
 
 // Type available via: Awaited<ReturnType<typeof getEventShifts>>[number]
+
+
+// ──────────────────────────────────────────
+// Waitlist helpers
+// ──────────────────────────────────────────
+
+type Tx = Prisma.TransactionClient;
+
+/** Email everyone just promoted off a slot's waitlist. */
+async function emailPromoted(slotId: string, promoted: { volunteerEmail: string; volunteerName: string; familyMemberName: string }[]) {
+  if (promoted.length === 0) return;
+  const slot = await prisma.volunteerSlot.findUnique({
+    where: { id: slotId },
+    include: { shift: { include: { event: { select: { name: true, org: { select: { name: true, slug: true } } } } } } },
+  });
+  if (!slot) return;
+  for (const p of promoted) {
+    try {
+      await sendWaitlistPromotionEmail(
+        p.volunteerEmail,
+        p.familyMemberName || p.volunteerName,
+        slot.shift.title,
+        slot.shift.event.name,
+        slot.shift.event.org.name,
+        slot.startTime,
+        slot.endTime,
+        slot.shift.event.org.slug
+      );
+    } catch (e) {
+      console.error("Waitlist promotion email error:", e);
+    }
+  }
+}
+
+/** Run a transaction at Serializable isolation, retrying write conflicts (P2034). */
+async function serializable<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await prisma.$transaction(fn, { isolationLevel: "Serializable" });
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === "P2034" && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 30 * (attempt + 1) + Math.random() * 50));
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
+/**
+ * Promote waitlisted signups into open spots (up to maxVolunteers) and
+ * renumber whoever is still waiting as 1..n. Returns the promoted signups so
+ * the caller can email them after the transaction commits.
+ */
+async function fillOpenSpots(tx: Tx, slotId: string, maxVolunteers: number) {
+  const confirmed = await tx.volunteerSlotSignup.count({ where: { slotId, status: "CONFIRMED" } });
+  const waitlisted = await tx.volunteerSlotSignup.findMany({
+    where: { slotId, status: "WAITLISTED" },
+    orderBy: [{ waitlistPosition: "asc" }, { createdAt: "asc" }],
+  });
+  const open = Math.max(0, maxVolunteers - confirmed);
+  const promoted = waitlisted.slice(0, open);
+  const remaining = waitlisted.slice(open);
+  for (const p of promoted) {
+    await tx.volunteerSlotSignup.update({ where: { id: p.id }, data: { status: "CONFIRMED", waitlistPosition: null } });
+  }
+  for (let i = 0; i < remaining.length; i++) {
+    if (remaining[i].waitlistPosition !== i + 1) {
+      await tx.volunteerSlotSignup.update({ where: { id: remaining[i].id }, data: { waitlistPosition: i + 1 } });
+    }
+  }
+  return promoted;
+}
 
 // ──────────────────────────────────────────
 // Admin Actions
@@ -40,8 +116,8 @@ export async function createShift(
   if (!event) return { error: "Event not found" };
   await requireOrgAccess(event.orgId);
 
-  const start = new Date(data.startTime);
-  const end = new Date(data.endTime);
+  const start = parseFloating(data.startTime);
+  const end = parseFloating(data.endTime);
 
   if (end <= start) return { error: "End time must be after start time" };
   if (data.slotDurationMinutes <= 0) return { error: "Slot duration must be positive" };
@@ -109,8 +185,8 @@ export async function createShiftsForDays(
   const shifts = await prisma.$transaction(async (tx) => {
     const created = [];
     for (const dateStr of dates) {
-      const start = new Date(`${dateStr}T${data.startTimeOfDay}`);
-      const end = new Date(`${dateStr}T${data.endTimeOfDay}`);
+      const start = parseFloating(`${dateStr}T${data.startTimeOfDay}`);
+      const end = parseFloating(`${dateStr}T${data.endTimeOfDay}`);
 
       if (end <= start) continue;
 
@@ -240,6 +316,9 @@ export async function updateSlot(
   await requireOrgAccess(slot.shift.event.orgId);
 
   if (data.maxVolunteers !== undefined) {
+    if (!Number.isInteger(data.maxVolunteers) || data.maxVolunteers < 1 || data.maxVolunteers > 1000) {
+      return { error: "Capacity must be between 1 and 1000" };
+    }
     const confirmedCount = await prisma.volunteerSlotSignup.count({
       where: { slotId, status: "CONFIRMED" },
     });
@@ -247,15 +326,28 @@ export async function updateSlot(
       return { error: `Cannot reduce capacity below ${confirmedCount} confirmed signups` };
     }
   }
+  const startTime = data.startTime !== undefined ? parseFloating(data.startTime) : undefined;
+  const endTime = data.endTime !== undefined ? parseFloating(data.endTime) : undefined;
+  if ((startTime && isNaN(startTime.getTime())) || (endTime && isNaN(endTime.getTime()))) {
+    return { error: "Invalid time" };
+  }
+  if ((startTime ?? slot.startTime) >= (endTime ?? slot.endTime)) {
+    return { error: "End time must be after start time" };
+  }
 
-  await prisma.volunteerSlot.update({
-    where: { id: slotId },
-    data: {
-      ...(data.maxVolunteers !== undefined && { maxVolunteers: data.maxVolunteers }),
-      ...(data.startTime !== undefined && { startTime: new Date(data.startTime) }),
-      ...(data.endTime !== undefined && { endTime: new Date(data.endTime) }),
-    },
+  // Raising capacity promotes people off the waitlist.
+  const promoted = await serializable(async (tx) => {
+    const updated = await tx.volunteerSlot.update({
+      where: { id: slotId },
+      data: {
+        ...(data.maxVolunteers !== undefined && { maxVolunteers: data.maxVolunteers }),
+        ...(startTime && { startTime }),
+        ...(endTime && { endTime }),
+      },
+    });
+    return fillOpenSpots(tx, slotId, updated.maxVolunteers);
   });
+  await emailPromoted(slotId, promoted);
 
   revalidatePath(`/admin/org/${slot.shift.event.orgId}/events/${slot.shift.event.id}`);
   return { success: true };
@@ -397,7 +489,7 @@ export async function signupForSlot(slotId: string, familyMemberNameInput: strin
               id: true,
               orgId: true,
               name: true,
-              org: { select: { name: true, slug: true } },
+              org: { select: { name: true, slug: true, timezone: true } },
             },
           },
         },
@@ -415,13 +507,13 @@ export async function signupForSlot(slotId: string, familyMemberNameInput: strin
   if (familyMemberName === null) return { error: `${familyMemberNameInput} isn't listed on your waiver` };
   const volunteerName = profile.name;
 
-  // Reject past slots
-  if (slot.startTime < new Date()) {
+  // Reject past slots (slot times are wall-clock in the org's zone)
+  if (slot.startTime < nowFloating(slot.shift.event.org.timezone)) {
     return { error: "This slot has already started" };
   }
 
   try {
-    const result = await prisma.$transaction(
+    const result = await serializable(
       async (tx) => {
         // Check for existing non-cancelled signup
         const existing = await tx.volunteerSlotSignup.findUnique({
@@ -478,8 +570,7 @@ export async function signupForSlot(slotId: string, familyMemberNameInput: strin
           });
           return { signup, status: "WAITLISTED" as const };
         }
-      },
-      { isolationLevel: "Serializable" }
+      }
     );
 
     // Send email after transaction
@@ -514,11 +605,12 @@ export async function signupForSlot(slotId: string, familyMemberNameInput: strin
     revalidatePath(`/volunteer`);
     return { success: true, status: result.status };
   } catch (e: unknown) {
-    const message = e instanceof Error ? e.message : "Signup failed";
+    const message = e instanceof Error ? e.message : "";
     if (message.includes("Already signed up") || message.includes("Unique constraint")) {
       return { error: "Already signed up for this slot" };
     }
-    return { error: message };
+    console.error("signupForSlot failed:", e);
+    return { error: "Signup failed. Please try again." };
   }
 }
 
@@ -535,7 +627,7 @@ export async function cancelSlotSignup(signupId: string) {
               event: {
                 select: {
                   name: true,
-                  org: { select: { name: true, slug: true } },
+                  org: { select: { name: true, slug: true, timezone: true } },
                 },
               },
             },
@@ -550,65 +642,31 @@ export async function cancelSlotSignup(signupId: string) {
     return { error: "Already cancelled" };
   }
 
-  const wasConfirmed = signup.status === "CONFIRMED";
-  const slotNotStarted = signup.slot.startTime > new Date();
+  const slotNotStarted = signup.slot.startTime > nowFloating(signup.slot.shift.event.org.timezone);
 
-  const result = await prisma.$transaction(async (tx) => {
-    // Cancel the signup
-    await tx.volunteerSlotSignup.update({
-      where: { id: signupId },
-      data: { status: "CANCELLED", cancelledAt: new Date(), waitlistPosition: null },
-    });
-
-    let promoted = null;
-
-    // Promote from waitlist if was confirmed and slot hasn't started
-    if (wasConfirmed && slotNotStarted) {
-      const firstWaitlisted = await tx.volunteerSlotSignup.findFirst({
-        where: { slotId: signup.slotId, status: "WAITLISTED" },
-        orderBy: { waitlistPosition: "asc" },
+  let result: { promoted: Awaited<ReturnType<typeof fillOpenSpots>>[number] | null };
+  try {
+    result = await serializable(async (tx) => {
+      // Conditional update: a double-click or concurrent request can't cancel twice
+      // (which used to promote two waitlisters into one opening).
+      const cancelled = await tx.volunteerSlotSignup.updateMany({
+        where: { id: signupId, status: { not: "CANCELLED" } },
+        data: { status: "CANCELLED", cancelledAt: new Date(), waitlistPosition: null },
       });
+      if (cancelled.count === 0) throw new Error("ALREADY_CANCELLED");
 
-      if (firstWaitlisted) {
-        await tx.volunteerSlotSignup.update({
-          where: { id: firstWaitlisted.id },
-          data: { status: "CONFIRMED", waitlistPosition: null },
-        });
-
-        // Decrement waitlist positions for remaining waitlisted signups
-        await tx.volunteerSlotSignup.updateMany({
-          where: {
-            slotId: signup.slotId,
-            status: "WAITLISTED",
-            waitlistPosition: { gt: firstWaitlisted.waitlistPosition! },
-          },
-          data: { waitlistPosition: { decrement: 1 } },
-        });
-
-        promoted = firstWaitlisted;
-      }
-    }
-
-    return { promoted };
-  });
-
-  // Send promotion email
-  if (result.promoted) {
-    try {
-      await sendWaitlistPromotionEmail(
-        result.promoted.volunteerEmail,
-        result.promoted.volunteerName,
-        signup.slot.shift.title,
-        signup.slot.shift.event.name,
-        signup.slot.shift.event.org.name,
-        signup.slot.startTime,
-        signup.slot.endTime,
-        signup.slot.shift.event.org.slug
-      );
-    } catch (e) {
-      console.error("Waitlist promotion email error:", e);
-    }
+      // Before the slot starts, fill the opening from the waitlist; always renumber.
+      const promoted = slotNotStarted
+        ? await fillOpenSpots(tx, signup.slotId, signup.slot.maxVolunteers)
+        : await fillOpenSpots(tx, signup.slotId, 0);
+      return { promoted: promoted[0] ?? null };
+    });
+  } catch (e) {
+    if (e instanceof Error && e.message === "ALREADY_CANCELLED") return { error: "Already cancelled" };
+    throw e;
   }
+
+  await emailPromoted(signup.slotId, result.promoted ? [result.promoted] : []);
 
   revalidatePath(`/volunteer`);
   return { success: true };
@@ -617,17 +675,16 @@ export async function cancelSlotSignup(signupId: string) {
 export async function getVolunteerSlotSignups(orgId: string) {
   const email = await getVerifiedVolunteerEmail();
   if (!email) return [];
+  const org = await prisma.organization.findUnique({ where: { id: orgId }, select: { timezone: true } });
+  // Filter on the slot's own end time (not the event date, which may be null
+  // or the start of a multi-day event).
   return prisma.volunteerSlotSignup.findMany({
     where: {
       volunteerEmail: email,
       status: { not: "CANCELLED" },
       slot: {
-        shift: {
-          event: {
-            orgId,
-            date: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }, // Include events from yesterday
-          },
-        },
+        endTime: { gt: nowFloating(org?.timezone) },
+        shift: { event: { orgId } },
       },
     },
     include: {
@@ -647,19 +704,21 @@ export async function getVolunteerSlotSignups(orgId: string) {
 
 export async function getOrgUpcomingShifts(orgId: string) {
   const viewer = (await getVerifiedVolunteerEmail()) || "";
+  const org = await prisma.organization.findUnique({ where: { id: orgId }, select: { timezone: true } });
+  const now = nowFloating(org?.timezone);
   const shifts = await prisma.volunteerShift.findMany({
     where: {
       event: { orgId },
       slots: {
         some: {
-          startTime: { gt: new Date() },
+          startTime: { gt: now },
         },
       },
     },
     include: {
       event: { select: { id: true, name: true, date: true, endDate: true } },
       slots: {
-        where: { startTime: { gt: new Date() } },
+        where: { startTime: { gt: now } },
         include: {
           signups: {
             where: { status: { not: "CANCELLED" } },

@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { updateOrganization, getOrganization } from "@/lib/actions";
+import { US_TIMEZONES, DEFAULT_TIMEZONE } from "@/lib/dates";
 import { getVolunteerTimeConfig, updateVolunteerTimeConfig } from "@/lib/volunteer-actions";
 import Link from "next/link";
 import WaiverEditor from "@/components/WaiverEditor";
@@ -11,6 +12,7 @@ export default function OrgSettingsPage() {
   const { orgId } = useParams<{ orgId: string }>();
   const [name, setName] = useState("");
   const [waiverTemplate, setWaiverTemplate] = useState("");
+  const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showAttorneyBanner, setShowAttorneyBanner] = useState(false);
@@ -27,6 +29,7 @@ export default function OrgSettingsPage() {
       if (org) {
         setName(org.name);
         setWaiverTemplate(org.waiverTemplate);
+        setTimezone(org.timezone || DEFAULT_TIMEZONE);
       }
       setLoading(false);
     });
@@ -67,7 +70,7 @@ export default function OrgSettingsPage() {
     setSaving(true);
     setMessage("");
 
-    const result = await updateOrganization(orgId, { name, waiverTemplate });
+    const result = await updateOrganization(orgId, { name, waiverTemplate, timezone });
 
     if (result.success) {
       setMessage("Settings saved!");
@@ -115,6 +118,25 @@ export default function OrgSettingsPage() {
                 required
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand"
               />
+            </div>
+            <div className="mt-4">
+              <label htmlFor="timezone" className="block text-sm font-medium text-gray-700 mb-1">
+                Time zone
+              </label>
+              <select
+                id="timezone"
+                value={timezone}
+                onChange={(e) => setTimezone(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-brand focus:border-brand bg-white"
+              >
+                {!US_TIMEZONES.some((t) => t.value === timezone) && <option value={timezone}>{timezone}</option>}
+                {US_TIMEZONES.map((t) => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
+              </select>
+              <p className="text-xs text-gray-500 mt-1">
+                Event and shift times are in this zone. Used to close shift signups when a shift starts and to record volunteer hours.
+              </p>
             </div>
           </div>
 

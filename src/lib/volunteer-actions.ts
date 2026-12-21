@@ -15,6 +15,7 @@ import {
   generateVolunteerCode,
 } from "./volunteer-session";
 import { getVolunteerProfile, matchFamilyMember, type VolunteerProfile } from "./volunteer-profile";
+import { floatingToInstant } from "./dates";
 
 // ──────────────────────────────────────────
 // Volunteer identity (email code → signed cookie)
@@ -254,7 +255,7 @@ export async function clockOut(timeLogId: string) {
 
   const log = await prisma.volunteerTimeLog.findUnique({
     where: { id: timeLogId },
-    include: { organization: { select: { name: true, id: true } } },
+    include: { organization: { select: { name: true, id: true, timezone: true } } },
   });
   // Same error for "missing" and "not yours" so IDs can't be probed.
   if (!log || log.volunteerEmail !== email) return { error: "Time log not found" };
@@ -272,7 +273,7 @@ export async function clockOut(timeLogId: string) {
 
   // Send batched email notifications
   try {
-    await sendClockOutEmails(log.organizationId, log.organization.name, log.volunteerEmail, [
+    await sendClockOutEmails(log.organizationId, log.organization.name, log.organization.timezone, log.volunteerEmail, [
       { volunteerName: log.volunteerName, familyMemberName: log.familyMemberName, clockIn: log.clockIn, clockOut: now, totalMinutes },
     ]);
   } catch (e) {
@@ -290,12 +291,13 @@ export async function clockOut(timeLogId: string) {
 async function sendClockOutEmails(
   orgId: string,
   orgName: string,
+  timezone: string,
   volunteerEmail: string,
   entries: Array<{ volunteerName: string; familyMemberName: string | null; clockIn: Date; clockOut: Date; totalMinutes: number }>
 ) {
   // Volunteer confirmation email (one email with all entries)
   try {
-    await sendVolunteerHoursEmail(volunteerEmail, orgName, entries);
+    await sendVolunteerHoursEmail(volunteerEmail, orgName, entries, timezone);
   } catch (e) {
     console.error("Volunteer hours email error:", e);
   }
@@ -308,7 +310,7 @@ async function sendClockOutEmails(
     });
     const adminEmails = admins.map((a) => a.user.email);
     if (adminEmails.length > 0) {
-      await sendAdminVolunteerNotificationEmail(adminEmails, orgName, orgId, entries);
+      await sendAdminVolunteerNotificationEmail(adminEmails, orgName, orgId, entries, timezone);
     }
   } catch (e) {
     console.error("Admin volunteer notification error:", e);
@@ -326,11 +328,14 @@ export async function resolveExpiredSession(
 
   const log = await prisma.volunteerTimeLog.findUnique({
     where: { id: timeLogId },
+    include: { organization: { select: { timezone: true } } },
   });
   if (!log || log.volunteerEmail !== email) return { error: "Time log not found" };
   if (log.status !== "EXPIRED") return { error: "Session is not expired" };
 
-  const clockOut = new Date(actualEndTime);
+  // The form sends a wall-clock time ("YYYY-MM-DDTHH:MM") in the org's zone;
+  // clock-in is a real instant, so convert before comparing.
+  const clockOut = floatingToInstant(actualEndTime, log.organization.timezone);
   if (isNaN(clockOut.getTime())) return { error: "Please enter a valid end time" };
   if (clockOut <= log.clockIn) {
     return { error: "End time must be after start time" };
@@ -378,7 +383,7 @@ export async function submitManualEntry(orgId: string, entries: ManualEntryInput
 
   const org = await prisma.organization.findUnique({
     where: { id: orgId },
-    select: { name: true },
+    select: { name: true, timezone: true },
   });
   if (!org) return { error: "Organization not found" };
 
@@ -389,12 +394,14 @@ export async function submitManualEntry(orgId: string, entries: ManualEntryInput
     if (match === null) return { error: `${entry?.familyMemberName} isn't listed on your waiver` };
     const who = match || v.profile.name;
 
-    const clockIn = new Date(`${entry.date}T${entry.startTime}`);
-    const clockOut = new Date(`${entry.date}T${entry.endTime}`);
+    // Entered as wall-clock times in the org's zone; store real instants.
+    const clockIn = floatingToInstant(`${entry.date}T${entry.startTime}`, org.timezone);
+    const clockOut = floatingToInstant(`${entry.date}T${entry.endTime}`, org.timezone);
     if (isNaN(clockIn.getTime()) || isNaN(clockOut.getTime())) return { error: "Please enter a valid date and times" };
     if (clockOut <= clockIn) {
       return { error: `End time must be after start time for ${who}` };
     }
+    if (clockIn > new Date(Date.now() + 60 * 60000)) return { error: "Hours can't be logged for the future" };
     const totalMinutes = Math.round((clockOut.getTime() - clockIn.getTime()) / 60000);
     if (totalMinutes > MAX_SESSION_MINUTES) return { error: "A single entry can't be longer than 24 hours" };
     rows.push({ volunteerName: v.profile.name, familyMemberName: match || null, clockIn, clockOut, totalMinutes });
@@ -416,7 +423,7 @@ export async function submitManualEntry(orgId: string, entries: ManualEntryInput
   });
 
   try {
-    await sendClockOutEmails(orgId, org.name, v.email, rows);
+    await sendClockOutEmails(orgId, org.name, org.timezone, v.email, rows);
   } catch (e) {
     console.error("Manual entry email error:", e);
   }

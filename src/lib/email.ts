@@ -123,7 +123,8 @@ interface VolunteerHoursEntry {
 export async function sendVolunteerHoursEmail(
   email: string,
   orgName: string,
-  entries: VolunteerHoursEntry[]
+  entries: VolunteerHoursEntry[],
+  timeZone: string = "America/Chicago"
 ) {
   if (entries.length === 0) return;
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
@@ -134,9 +135,9 @@ export async function sendVolunteerHoursEmail(
     const mins = entry.totalMinutes % 60;
     const duration = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
     const who = entry.familyMemberName || entry.volunteerName;
-    const dateStr = entry.clockIn.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-    const timeIn = entry.clockIn.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-    const timeOut = entry.clockOut.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    const dateStr = entry.clockIn.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone });
+    const timeIn = entry.clockIn.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+    const timeOut = entry.clockOut.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
     return `
       <tr>
         <td style="padding: 8px 12px; border-bottom: 1px solid #E5E7EB; color: #111827; font-size: 14px;">${esc(who)}</td>
@@ -181,7 +182,8 @@ export async function sendAdminVolunteerNotificationEmail(
   adminEmails: string[],
   orgName: string,
   orgId: string,
-  entries: VolunteerHoursEntry[]
+  entries: VolunteerHoursEntry[],
+  timeZone: string = "America/Chicago"
 ) {
   if (entries.length === 0 || adminEmails.length === 0) return;
   const baseUrl = getBaseUrl();
@@ -193,7 +195,7 @@ export async function sendAdminVolunteerNotificationEmail(
   const mins = totalMins % 60;
   const totalDuration = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
   const names = [...new Set(entries.map((e) => e.familyMemberName || e.volunteerName))].join(", ");
-  const dateStr = entries[0].clockIn.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const dateStr = entries[0].clockIn.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone });
 
   await resend.emails.send({
     from: `Volntir <${fromEmail}>`,
@@ -230,9 +232,10 @@ export async function sendAdminVolunteerNotificationEmail(
 // ──────────────────────────────────────────
 
 function formatSlotTime(start: Date, end: Date): string {
-  const dateStr = start.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-  const startTime = start.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const endTime = end.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  // Slot times are floating wall-clock values stored in UTC fields.
+  const dateStr = start.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const startTime = start.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+  const endTime = end.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
   return `${dateStr}, ${startTime} — ${endTime}`;
 }
 

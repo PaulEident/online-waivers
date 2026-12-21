@@ -120,6 +120,9 @@ model Organization {
   slug             String   @unique
   waiverTemplate   String   @db.Text
   mailchimpEnabled Boolean  @default(false)
+  // IANA zone for the org's events, e.g. "America/Chicago". Event/shift times
+  // are wall-clock times in this zone (see src/lib/dates.ts).
+  timezone         String   @default("America/Chicago")
 
   members OrgMember[]
   events  Event[]
