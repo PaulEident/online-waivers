@@ -22,6 +22,8 @@ export default async function EventWaiversPage({
   const checkIns = await getEventCheckIns(eventId);
   const checkInSet = new Set(checkIns.map((c) => c.user.id));
   const hasVolunteers = waivers.some((w) => w.isVolunteer);
+  const hasArrivals = waivers.some((w) => w.arrivalTime);
+  const fmtArrival = (d: Date) => new Date(d).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
 
   return (
     <main className="min-h-screen bg-gray-100">
@@ -71,6 +73,9 @@ export default async function EventWaiversPage({
                 {hasVolunteers && (
                   <th className="px-4 py-3 text-left font-semibold text-gray-600 hidden md:table-cell">Volunteer Hours</th>
                 )}
+                {hasArrivals && (
+                  <th className="px-4 py-3 text-left font-semibold text-gray-600">Arrival</th>
+                )}
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 hidden md:table-cell">Signed</th>
                 <th className="px-4 py-3 text-center font-semibold text-gray-600">Details</th>
               </tr>
@@ -78,7 +83,7 @@ export default async function EventWaiversPage({
             <tbody className="divide-y divide-gray-100">
               {waivers.length === 0 ? (
                 <tr>
-                  <td colSpan={hasVolunteers ? 7 : 6} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={6 + (hasVolunteers ? 1 : 0) + (hasArrivals ? 1 : 0)} className="px-4 py-8 text-center text-gray-500">
                     {search ? "No waivers found matching your search." : "No waivers signed yet."}
                   </td>
                 </tr>
@@ -135,6 +140,11 @@ export default async function EventWaiversPage({
                           ) : (
                             <span className="text-gray-400">—</span>
                           )}
+                        </td>
+                      )}
+                      {hasArrivals && (
+                        <td className="px-4 py-3 text-gray-700 text-xs whitespace-nowrap">
+                          {waiver.arrivalTime ? fmtArrival(waiver.arrivalTime) : <span className="text-gray-400">—</span>}
                         </td>
                       )}
                       <td className="px-4 py-3 text-gray-500 text-xs hidden md:table-cell">

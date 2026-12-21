@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { updateEvent } from "@/lib/actions";
+import RsvpModeField from "./RsvpModeField";
 
 interface EventEditFormProps {
   eventId: string;
@@ -12,6 +13,7 @@ interface EventEditFormProps {
     endDate: string;
     location: string;
     description: string;
+    rsvpMode: "OFF" | "OPTIONAL" | "REQUIRED";
   };
 }
 
@@ -21,6 +23,8 @@ export default function EventEditForm({ eventId, defaultValues }: EventEditFormP
   const [endDate, setEndDate] = useState(defaultValues.endDate);
   const [location, setLocation] = useState(defaultValues.location);
   const [description, setDescription] = useState(defaultValues.description);
+  const [rsvpMode, setRsvpMode] = useState(defaultValues.rsvpMode);
+  const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const router = useRouter();
@@ -36,8 +40,10 @@ export default function EventEditForm({ eventId, defaultValues }: EventEditFormP
       endDate: endDate || null,
       location: location || null,
       description: description || null,
+      rsvpMode,
     });
 
+    setError("error" in result && result.error ? result.error : "");
     if (result.success) {
       setMessage("Event updated!");
       setTimeout(() => setMessage(""), 3000);
@@ -48,6 +54,9 @@ export default function EventEditForm({ eventId, defaultValues }: EventEditFormP
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      {error && (
+        <div role="alert" className="bg-red-50 border border-red-200 rounded-md p-3 text-sm text-red-700">{error}</div>
+      )}
       {message && (
         <div className="bg-green-50 border border-green-200 rounded-md p-3 text-sm text-green-700">
           {message}
@@ -81,7 +90,7 @@ export default function EventEditForm({ eventId, defaultValues }: EventEditFormP
         </div>
         <div>
           <label htmlFor="eventEndDate" className="block text-sm font-medium text-gray-700 mb-1">
-            End Date <span className="text-gray-400 font-normal">(multi-day)</span>
+            End Date &amp; Time
           </label>
           <input
             type="datetime-local"
@@ -93,6 +102,7 @@ export default function EventEditForm({ eventId, defaultValues }: EventEditFormP
           />
         </div>
       </div>
+      <RsvpModeField value={rsvpMode} onChange={setRsvpMode} hasStartAndEnd={!!date && !!endDate} />
       <div>
         <label htmlFor="eventLocation" className="block text-sm font-medium text-gray-700 mb-1">
           Location
