@@ -423,6 +423,23 @@ model WaiverCheckIn {
   @@index([eventId])
 }
 
+/// Who did what, for destructive or sensitive organizer actions. Deleted
+/// waivers are archived in `details` so they can be recovered.
+model AuditLog {
+  id         String   @id @default(cuid())
+  orgId      String
+  actorId    String?
+  actorEmail String?
+  action     String
+  targetType String
+  targetId   String?
+  summary    String
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([orgId, createdAt])
+}
+
 // ──────────────────────────────────────────
 // Abuse protection
 // ──────────────────────────────────────────

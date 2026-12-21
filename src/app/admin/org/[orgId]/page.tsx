@@ -2,6 +2,7 @@ import { requireOrgAccess, getOrganization } from "@/lib/actions";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { formatEventDate } from "@/lib/dates";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,29 @@ export default async function OrgDashboardPage({
   const totalWaivers = org.events.reduce((acc, e) => acc + e._count.waivers, 0);
   const totalCheckIns = org.events.reduce((acc, e) => acc + e._count.checkIns, 0);
 
+  // Getting-started checklist, shown until every step is done.
+  const firstEvent = org.events[0];
+  const shiftCount = await prisma.volunteerShift.count({ where: { event: { orgId } } });
+  const steps = [
+    {
+      done: !!org.waiverTemplate && org.waiverTemplate.replace(/<[^>]*>/g, "").trim().length > 0,
+      label: "Write your waiver text (have your attorney review it)",
+      href: `/admin/org/${orgId}/settings`,
+    },
+    { done: org.events.length > 0, label: "Create your first event", href: `/admin/org/${orgId}/events/new` },
+    {
+      done: shiftCount > 0,
+      label: "Add volunteer shifts, if you need helpers",
+      href: firstEvent ? `/admin/org/${orgId}/events/${firstEvent.id}?tab=shifts` : `/admin/org/${orgId}/events/new`,
+    },
+    {
+      done: totalWaivers > 0,
+      label: "Share the waiver link or QR code and collect your first waiver",
+      href: firstEvent ? `/admin/org/${orgId}/events/${firstEvent.id}` : `/admin/org/${orgId}/events/new`,
+    },
+  ];
+  const remaining = steps.filter((st) => !st.done).length;
+
   return (
     <main className="min-h-screen bg-gray-100">
       <div className="bg-brand-dark text-white">
@@ -28,6 +52,34 @@ export default async function OrgDashboardPage({
       </div>
 
       <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+        {remaining > 0 && (
+          <div className="bg-white rounded-lg shadow p-6 border-l-4 border-l-brand">
+            <h2 className="text-lg font-bold text-gray-900">Getting started</h2>
+            <p className="text-sm text-gray-500 mb-3">
+              {steps.length - remaining} of {steps.length} done · Time zone: {org.timezone}{" "}
+              <Link href={`/admin/org/${orgId}/settings`} className="text-brand underline">change</Link>
+            </p>
+            <ol className="space-y-2">
+              {steps.map((st) => (
+                <li key={st.label} className="flex items-center gap-3 text-sm">
+                  <span
+                    aria-hidden="true"
+                    className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${st.done ? "bg-accent text-white" : "border-2 border-gray-300"}`}
+                  >
+                    {st.done ? "✓" : ""}
+                  </span>
+                  {st.done ? (
+                    <span className="text-gray-400 line-through">{st.label}</span>
+                  ) : (
+                    <Link href={st.href} className="text-gray-800 hover:text-brand underline-offset-2 hover:underline">{st.label}</Link>
+                  )}
+                  <span className="sr-only">{st.done ? "(done)" : "(to do)"}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
         {/* Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div className="bg-white rounded-lg shadow p-4 text-center">
