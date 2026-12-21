@@ -37,10 +37,10 @@ export default function MyShiftsList({
 
   const fetchSignups = useCallback(async () => {
     setLoading(true);
-    const result = await getVolunteerSlotSignups(orgId, volunteerEmail);
+    const result = await getVolunteerSlotSignups(orgId);
     setSignups(result);
     setLoading(false);
-  }, [orgId, volunteerEmail]);
+  }, [orgId]);
 
   useEffect(() => {
     fetchSignups();
@@ -50,7 +50,7 @@ export default function MyShiftsList({
     if (!confirm("Cancel this shift signup?")) return;
     setCancelling(signupId);
     setError("");
-    const result = await cancelSlotSignup(signupId, volunteerEmail);
+    const result = await cancelSlotSignup(signupId);
     setCancelling(null);
     if (result.error) {
       setError(result.error);

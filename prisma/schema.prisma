@@ -399,3 +399,18 @@ model RateLimit {
 
   @@index([windowStart])
 }
+
+// One-time codes that prove a volunteer owns an email address
+// (see src/lib/volunteer-session.ts). Only an HMAC of the code is stored.
+model VolunteerLoginCode {
+  id        String   @id @default(cuid())
+  email     String
+  codeHash  String
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+}
