@@ -2,6 +2,7 @@ import { requireEventAccess, getEvent, getEventWaivers, getEventCheckIns } from 
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import CheckInInterface from "@/components/CheckInInterface";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -20,20 +21,37 @@ export default async function CheckInPage({
 
   const waivers = await getEventWaivers(eventId, search);
   const checkIns = await getEventCheckIns(eventId);
-  const checkInMap = new Map(checkIns.map((c) => [c.user.id, c]));
+  // Legacy per-account check-ins plus per-waiver check-ins (which cover guests).
+  const legacyByUser = new Map(checkIns.map((c) => [c.user.id, c]));
+  const waiverCheckIns = await prisma.waiverCheckIn.findMany({
+    where: { eventId },
+    select: { waiverId: true, checkedInAt: true, checkedInBy: true },
+  });
+  const checkerIds = [...new Set(waiverCheckIns.map((c) => c.checkedInBy))];
+  const checkers = checkerIds.length
+    ? await prisma.user.findMany({ where: { id: { in: checkerIds } }, select: { id: true, name: true } })
+    : [];
+  const checkerName = new Map(checkers.map((u) => [u.id, u.name]));
+  const byWaiver = new Map(waiverCheckIns.map((c) => [c.waiverId, c]));
 
-  const attendees = waivers.map((w) => ({
-    waiverId: w.id,
-    userId: w.userId,
-    firstName: w.firstName,
-    lastName: w.lastName,
-    email: w.email,
-    familyMembers: w.familyMembers as Array<{ firstName: string; lastName: string; age: number }> | null,
-    signedAt: w.createdAt.toISOString(),
-    checkedIn: w.userId ? checkInMap.has(w.userId) : false,
-    checkedInAt: w.userId ? checkInMap.get(w.userId)?.checkedInAt?.toISOString() || null : null,
-    checkedInBy: w.userId ? checkInMap.get(w.userId)?.checker?.name || null : null,
-  }));
+  const attendees = waivers.map((w) => {
+    const wc = byWaiver.get(w.id);
+    const legacy = w.userId ? legacyByUser.get(w.userId) : undefined;
+    return {
+      waiverId: w.id,
+      userId: w.userId,
+      firstName: w.firstName,
+      lastName: w.lastName,
+      email: w.email,
+      familyMembers: w.familyMembers as Array<{ firstName: string; lastName: string; age: number }> | null,
+      signedAt: w.createdAt.toISOString(),
+      checkedIn: !!(wc || legacy),
+      checkedInAt: (wc?.checkedInAt ?? legacy?.checkedInAt)?.toISOString() || null,
+      checkedInBy: wc ? checkerName.get(wc.checkedInBy) || null : legacy?.checker?.name || null,
+    };
+  });
+  const checkedInCount = attendees.filter((a) => a.checkedIn).length;
+  const peopleIn = attendees.filter((a) => a.checkedIn).reduce((n, a) => n + 1 + (a.familyMembers?.length || 0), 0);
 
   return (
     <main className="min-h-screen bg-gray-100">
@@ -52,12 +70,12 @@ export default async function CheckInPage({
             <div className="text-xs text-gray-500">Waivers</div>
           </div>
           <div className="bg-white rounded-lg shadow p-4 text-center">
-            <div className="text-2xl font-bold text-accent">{checkIns.length}</div>
-            <div className="text-xs text-gray-500">Checked In</div>
+            <div className="text-2xl font-bold text-accent">{checkedInCount}</div>
+            <div className="text-xs text-gray-500">Checked In ({peopleIn} people)</div>
           </div>
           <div className="bg-white rounded-lg shadow p-4 text-center">
             <div className="text-2xl font-bold text-brand">
-              {waivers.length - checkIns.length}
+              {waivers.length - checkedInCount}
             </div>
             <div className="text-xs text-gray-500">Remaining</div>
           </div>

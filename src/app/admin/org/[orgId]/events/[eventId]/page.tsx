@@ -11,6 +11,7 @@ import EventDeleteButton from "@/components/EventDeleteButton";
 import CopyableUrl from "@/components/CopyableUrl";
 import ShiftManager from "@/components/ShiftManager";
 import EventAdminTabs from "@/components/EventAdminTabs";
+import DuplicateEventForm from "@/components/DuplicateEventForm";
 import RsvpSummaryCard from "@/components/RsvpSummaryCard";
 import { getRsvpSummary } from "@/lib/rsvp-summary";
 import { nowFloating } from "@/lib/dates";
@@ -19,10 +20,13 @@ export const dynamic = "force-dynamic";
 
 export default async function EventDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ orgId: string; eventId: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   const { orgId, eventId } = await params;
+  const { tab } = await searchParams;
   await requireOrgAccess(orgId);
   const [event, org, shifts] = await Promise.all([
     getEvent(eventId),
@@ -56,7 +60,7 @@ export default async function EventDetailPage({
       </div>
 
       <div className="max-w-4xl mx-auto px-4 py-6">
-        <EventAdminTabs>
+        <EventAdminTabs initialTab={tab}>
           {{
             overview: (
               <div className="space-y-6">
@@ -201,6 +205,29 @@ export default async function EventDetailPage({
 
             settings: (
               <div className="space-y-6">
+                <div className="bg-white rounded-lg shadow p-6">
+                  <h2 className="text-lg font-bold text-gray-900 mb-1">Duplicate Event</h2>
+                  <p className="text-sm text-gray-600 mb-4">
+                    Copy this event&apos;s details, waiver, RSVP setting and shifts to a new date. Waivers and signups
+                    aren&apos;t copied. Shift times move with the new start date.
+                  </p>
+                  <DuplicateEventForm
+                    eventId={event.id}
+                    orgId={orgId}
+                    defaultName={event.name}
+                    defaultSlug={`${event.slug}-copy`}
+                    defaultDate={event.date ? new Date(event.date).toISOString().slice(0, 16) : ""}
+                  />
+                </div>
+                <div className="bg-white rounded-lg shadow p-6">
+                  <h2 className="text-lg font-bold text-gray-900 mb-3">Exports</h2>
+                  <div className="flex flex-wrap gap-2 text-sm">
+                    <a href={`/api/admin/events/${event.id}/export?type=waivers`} className="px-3 py-1.5 border border-gray-300 rounded-lg hover:bg-gray-50">Waivers (CSV)</a>
+                    <a href={`/api/admin/events/${event.id}/export?type=signups`} className="px-3 py-1.5 border border-gray-300 rounded-lg hover:bg-gray-50">Shift signups (CSV)</a>
+                    <a href={`/api/admin/events/${event.id}/export?type=hours`} className="px-3 py-1.5 border border-gray-300 rounded-lg hover:bg-gray-50">Volunteer hours (CSV)</a>
+                    <a href={`/admin/event/${event.id}/roster`} target="_blank" className="px-3 py-1.5 border border-gray-300 rounded-lg hover:bg-gray-50">Printable roster</a>
+                  </div>
+                </div>
                 <div className="bg-white rounded-lg shadow p-6 border border-red-200">
                   <h2 className="text-lg font-bold text-red-600 mb-2">Danger Zone</h2>
                   <p className="text-sm text-gray-500 mb-4">

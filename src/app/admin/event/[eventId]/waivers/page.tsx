@@ -2,6 +2,7 @@ import { requireEventAccess, getEvent, getEventWaivers, getEventCheckIns } from 
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import VolunteerHoursEditor from "@/components/VolunteerHoursEditor";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,9 @@ export default async function EventWaiversPage({
   const waivers = await getEventWaivers(eventId, search);
   const checkIns = await getEventCheckIns(eventId);
   const checkInSet = new Set(checkIns.map((c) => c.user.id));
+  const waiverCheckedIn = new Set(
+    (await prisma.waiverCheckIn.findMany({ where: { eventId }, select: { waiverId: true } })).map((c) => c.waiverId)
+  );
   const hasVolunteers = waivers.some((w) => w.isVolunteer);
   const hasArrivals = waivers.some((w) => w.arrivalTime);
   const fmtArrival = (d: Date) => new Date(d).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
@@ -35,12 +39,20 @@ export default async function EventWaiversPage({
               {event.name} — {event.org.name}
             </p>
           </div>
-          <Link
-            href={`/admin/event/${eventId}/checkin`}
-            className="px-4 py-2 bg-brand text-white text-sm font-medium rounded-lg hover:bg-brand-hover transition-colors"
-          >
-            Check-In Mode
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={`/api/admin/events/${eventId}/export?type=waivers`}
+              className="px-4 py-2 bg-white/10 text-white text-sm font-medium rounded-lg hover:bg-white/20 transition-colors"
+            >
+              Export CSV
+            </a>
+            <Link
+              href={`/admin/event/${eventId}/checkin`}
+              className="px-4 py-2 bg-brand text-white text-sm font-medium rounded-lg hover:bg-brand-hover transition-colors"
+            >
+              Check-In Mode
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -94,7 +106,7 @@ export default async function EventWaiversPage({
                     <tr key={waiver.id} className="hover:bg-gray-50">
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
-                          {waiver.userId && checkInSet.has(waiver.userId) ? (
+                          {waiverCheckedIn.has(waiver.id) || (waiver.userId && checkInSet.has(waiver.userId)) ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
                               Checked In
                             </span>

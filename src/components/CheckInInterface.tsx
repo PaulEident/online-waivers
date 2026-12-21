@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { checkInUser, undoCheckIn } from "@/lib/actions";
+import { checkInWaiver, undoWaiverCheckIn } from "@/lib/organizer-actions";
 
 interface Attendee {
   waiverId: string;
@@ -41,16 +41,16 @@ export default function CheckInInterface({
     }
   };
 
-  const handleCheckIn = async (userId: string) => {
-    setLoadingId(userId);
-    await checkInUser(eventId, userId);
+  const handleCheckIn = async (waiverId: string) => {
+    setLoadingId(waiverId);
+    await checkInWaiver(waiverId);
     router.refresh();
     setLoadingId(null);
   };
 
-  const handleUndo = async (userId: string) => {
-    setLoadingId(userId);
-    await undoCheckIn(eventId, userId);
+  const handleUndo = async (waiverId: string) => {
+    setLoadingId(waiverId);
+    await undoWaiverCheckIn(waiverId);
     router.refresh();
     setLoadingId(null);
   };
@@ -145,25 +145,24 @@ export default function CheckInInterface({
                 </div>
               </div>
               <div>
-                {!a.userId ? (
-                  <span className="px-3 py-1.5 bg-amber-100 text-amber-800 font-medium rounded-lg text-xs">
-                    Guest
-                  </span>
-                ) : a.checkedIn ? (
+                {!a.userId && (
+                  <span className="mr-2 px-2 py-1 bg-amber-100 text-amber-800 font-medium rounded text-xs">Guest</span>
+                )}
+                {a.checkedIn ? (
                   <button
-                    onClick={() => handleUndo(a.userId!)}
-                    disabled={loadingId === a.userId}
-                    className="px-4 py-2 bg-green-100 text-green-800 font-medium rounded-lg hover:bg-green-200 disabled:opacity-50 transition-colors text-sm"
+                    onClick={() => handleUndo(a.waiverId)}
+                    disabled={loadingId === a.waiverId}
+                    className="px-4 py-2 min-h-[44px] bg-green-100 text-green-800 font-medium rounded-lg hover:bg-green-200 disabled:opacity-50 transition-colors text-sm"
                   >
-                    {loadingId === a.userId ? "..." : "Undo"}
+                    {loadingId === a.waiverId ? "..." : "Undo"}
                   </button>
                 ) : (
                   <button
-                    onClick={() => handleCheckIn(a.userId!)}
-                    disabled={loadingId === a.userId}
-                    className="px-6 py-2 bg-brand text-white font-medium rounded-lg hover:bg-brand-hover disabled:opacity-50 transition-colors"
+                    onClick={() => handleCheckIn(a.waiverId)}
+                    disabled={loadingId === a.waiverId}
+                    className="px-6 py-2 min-h-[44px] bg-brand text-white font-medium rounded-lg hover:bg-brand-hover disabled:opacity-50 transition-colors"
                   >
-                    {loadingId === a.userId ? "..." : "Check In"}
+                    {loadingId === a.waiverId ? "..." : "Check In"}
                   </button>
                 )}
               </div>
