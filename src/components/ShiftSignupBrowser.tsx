@@ -43,10 +43,10 @@ export default function ShiftSignupBrowser({
 
   const fetchShifts = useCallback(async () => {
     setLoading(true);
-    const result = await getOrgUpcomingShifts(orgId, volunteerEmail);
+    const result = await getOrgUpcomingShifts(orgId);
     setShifts(result);
     setLoading(false);
-  }, [orgId, volunteerEmail]);
+  }, [orgId]);
 
   useEffect(() => {
     fetchShifts();
@@ -73,7 +73,7 @@ export default function ShiftSignupBrowser({
     setSigningUp(`${slotId}-${familyMemberName}`);
 
     const displayName = familyMemberName || volunteerName;
-    const result = await signupForSlot(slotId, volunteerEmail, volunteerName, familyMemberName);
+    const result = await signupForSlot(slotId, familyMemberName);
 
     setSigningUp(null);
 

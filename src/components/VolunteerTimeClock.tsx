@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
-  lookupVolunteerByEmail,
+  getVolunteerSession,
+  requestVolunteerCode,
+  verifyVolunteerCode,
+  signOutVolunteer,
   clockIn,
   clockOut,
   resolveExpiredSession,
@@ -48,37 +51,78 @@ export default function VolunteerTimeClock({
   const [manualStartTime, setManualStartTime] = useState("");
   const [manualEndTime, setManualEndTime] = useState("");
   const [expireEndTimes, setExpireEndTimes] = useState<Record<string, string>>({});
-  const [activeTab, setActiveTab] = useState<"clock" | "shifts" | "browse">("clock");
+  const [activeTab, setActiveTab] = useState<"clock" | "shifts" | "browse">("browse");
+  const [phase, setPhase] = useState<"loading" | "email" | "code" | "noWaiver" | "ready">("loading");
+  const [code, setCode] = useState("");
+  const [timeTrackingEnabled, setTimeTrackingEnabled] = useState(true);
   const [shiftsRefreshKey, setShiftsRefreshKey] = useState(0);
 
-  async function handleLookup(e: React.FormEvent) {
+  const loadSession = useCallback(async () => {
+    const result = await getVolunteerSession(orgId);
+    if (result.needsVerification) {
+      setVolunteer(null);
+      setPhase("email");
+      return;
+    }
+    if (result.email) setEmail(result.email);
+    if (result.noWaiver || !result.volunteer) {
+      setVolunteer(null);
+      setPhase("noWaiver");
+      return;
+    }
+    setVolunteer(result.volunteer);
+    setTimeTrackingEnabled(result.timeTrackingEnabled !== false);
+    setOpenSessions((result.openSessions || []).map((s) => ({ ...s, clockIn: new Date(s.clockIn) })));
+    setExpiredSessions((result.expiredSessions || []).map((s) => ({ ...s, clockIn: new Date(s.clockIn) })));
+    setPhase("ready");
+  }, [orgId]);
+
+  useEffect(() => {
+    // Initial load of the verified volunteer session (cookie-based).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadSession();
+  }, [loadSession]);
+
+  async function handleRequestCode(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     setSuccess("");
     setLoading(true);
-
-    const result = await lookupVolunteerByEmail(orgId, email);
+    const result = await requestVolunteerCode(email, orgId);
     setLoading(false);
-
     if (result.error) {
       setError(result.error);
-      setVolunteer(null);
       return;
     }
+    setCode("");
+    setPhase("code");
+  }
 
-    setVolunteer(result.volunteer || null);
-    setOpenSessions(
-      (result.openSessions || []).map((s) => ({
-        ...s,
-        clockIn: new Date(s.clockIn),
-      }))
-    );
-    setExpiredSessions(
-      (result.expiredSessions || []).map((s) => ({
-        ...s,
-        clockIn: new Date(s.clockIn),
-      }))
-    );
+  async function handleVerifyCode(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    const result = await verifyVolunteerCode(email, code);
+    if (result.error) {
+      setLoading(false);
+      setError(result.error);
+      return;
+    }
+    await loadSession();
+    setLoading(false);
+  }
+
+  async function handleSignOut() {
+    await signOutVolunteer();
+    setVolunteer(null);
+    setEmail("");
+    setCode("");
+    setError("");
+    setSuccess("");
+    setOpenSessions([]);
+    setExpiredSessions([]);
+    setSelectedPeople(new Set());
+    setPhase("email");
   }
 
   async function handleClockIn() {
@@ -100,7 +144,7 @@ export default function VolunteerTimeClock({
       };
     });
 
-    const result = await clockIn(orgId, email, entries);
+    const result = await clockIn(orgId, entries);
     setLoading(false);
 
     if (result.error) {
@@ -111,22 +155,7 @@ export default function VolunteerTimeClock({
     setSuccess("Clocked in successfully!");
     setSelectedPeople(new Set());
     // Re-lookup to refresh state
-    const refreshed = await lookupVolunteerByEmail(orgId, email);
-    if (refreshed.volunteer) {
-      setVolunteer(refreshed.volunteer);
-      setOpenSessions(
-        (refreshed.openSessions || []).map((s) => ({
-          ...s,
-          clockIn: new Date(s.clockIn),
-        }))
-      );
-      setExpiredSessions(
-        (refreshed.expiredSessions || []).map((s) => ({
-          ...s,
-          clockIn: new Date(s.clockIn),
-        }))
-      );
-    }
+    await loadSession();
   }
 
   async function handleClockOut(sessionId: string) {
@@ -146,21 +175,7 @@ export default function VolunteerTimeClock({
     setSuccess(`Clocked out! Total: ${h > 0 ? `${h}h ` : ""}${m}m`);
 
     // Re-lookup
-    const refreshed = await lookupVolunteerByEmail(orgId, email);
-    if (refreshed.volunteer) {
-      setOpenSessions(
-        (refreshed.openSessions || []).map((s) => ({
-          ...s,
-          clockIn: new Date(s.clockIn),
-        }))
-      );
-      setExpiredSessions(
-        (refreshed.expiredSessions || []).map((s) => ({
-          ...s,
-          clockIn: new Date(s.clockIn),
-        }))
-      );
-    }
+    await loadSession();
   }
 
   async function handleResolveExpired(sessionId: string) {
@@ -181,21 +196,7 @@ export default function VolunteerTimeClock({
 
     setSuccess("Session updated and submitted for review");
     // Re-lookup
-    const refreshed = await lookupVolunteerByEmail(orgId, email);
-    if (refreshed.volunteer) {
-      setOpenSessions(
-        (refreshed.openSessions || []).map((s) => ({
-          ...s,
-          clockIn: new Date(s.clockIn),
-        }))
-      );
-      setExpiredSessions(
-        (refreshed.expiredSessions || []).map((s) => ({
-          ...s,
-          clockIn: new Date(s.clockIn),
-        }))
-      );
-    }
+    await loadSession();
   }
 
   async function handleManualSubmit(e: React.FormEvent) {
@@ -226,7 +227,7 @@ export default function VolunteerTimeClock({
       };
     });
 
-    const result = await submitManualEntry(orgId, email, entries);
+    const result = await submitManualEntry(orgId, entries);
     setLoading(false);
 
     if (result.error) {
@@ -253,47 +254,94 @@ export default function VolunteerTimeClock({
 
   return (
     <div className="space-y-6">
-      {/* Email Lookup */}
-      {!volunteer && (
-        <form onSubmit={handleLookup} className="bg-white rounded-lg shadow p-6">
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            Enter your email to get started
+      {phase === "loading" && (
+        <div className="bg-white rounded-lg shadow p-6 text-center text-gray-500 text-sm">Loading…</div>
+      )}
+
+      {/* Step 1: email */}
+      {phase === "email" && (
+        <form onSubmit={handleRequestCode} className="bg-white rounded-lg shadow p-6">
+          <label htmlFor="volunteer-email" className="block text-sm font-medium text-gray-700 mb-1">
+            Enter the email you used on your waiver
           </label>
-          <div className="flex gap-3">
+          <p className="text-xs text-gray-500 mb-3">We&apos;ll email you a 6-digit code to confirm it&apos;s you.</p>
+          <div className="flex flex-col sm:flex-row gap-3">
             <input
+              id="volunteer-email"
               type="email"
               required
+              autoComplete="email"
+              autoCapitalize="off"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="your@email.com"
-              className="flex-1 rounded-lg border border-gray-300 px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand"
+              className="flex-1 rounded-lg border border-gray-300 px-4 py-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-brand"
             />
             <button
               type="submit"
               disabled={loading}
-              className="bg-brand text-white px-6 py-2 rounded-lg font-medium hover:bg-brand-hover disabled:opacity-50"
+              className="bg-brand text-white px-6 py-3 rounded-lg font-medium hover:bg-brand-hover disabled:opacity-50"
             >
-              {loading ? "Looking up..." : "Continue"}
+              {loading ? "Sending…" : "Email me a code"}
             </button>
           </div>
-          {error && (
-            <div className="mt-4">
-              <p className="text-red-600 text-sm">{error}</p>
-              {error.includes("No waiver") && latestEventSlug && (
-                <a
-                  href={`/events/${orgSlug}/${latestEventSlug}`}
-                  className="text-brand text-sm underline mt-1 inline-block"
-                >
-                  Sign a waiver here
-                </a>
-              )}
-            </div>
-          )}
+          {error && <p role="alert" className="text-red-600 text-sm mt-3">{error}</p>}
         </form>
       )}
 
+      {/* Step 2: code */}
+      {phase === "code" && (
+        <form onSubmit={handleVerifyCode} className="bg-white rounded-lg shadow p-6">
+          <label htmlFor="volunteer-code" className="block text-sm font-medium text-gray-700 mb-1">
+            Enter the code we sent to {email}
+          </label>
+          <p className="text-xs text-gray-500 mb-3">It can take a minute to arrive. Check spam if you don&apos;t see it.</p>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <input
+              id="volunteer-code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]*"
+              maxLength={6}
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+              placeholder="123456"
+              className="flex-1 rounded-lg border border-gray-300 px-4 py-3 text-lg tracking-widest focus:outline-none focus:ring-2 focus:ring-brand"
+            />
+            <button
+              type="submit"
+              disabled={loading || code.length !== 6}
+              className="bg-brand text-white px-6 py-3 rounded-lg font-medium hover:bg-brand-hover disabled:opacity-50"
+            >
+              {loading ? "Checking…" : "Continue"}
+            </button>
+          </div>
+          {error && <p role="alert" className="text-red-600 text-sm mt-3">{error}</p>}
+          <button type="button" onClick={() => { setPhase("email"); setError(""); }} className="text-sm text-gray-500 underline mt-3">
+            Use a different email or resend
+          </button>
+        </form>
+      )}
+
+      {/* Verified, but no waiver for this org yet */}
+      {phase === "noWaiver" && (
+        <div className="bg-white rounded-lg shadow p-6">
+          <p className="text-gray-900 font-medium">No waiver on file for {email}</p>
+          <p className="text-sm text-gray-600 mt-1">Volunteers need a signed waiver before picking shifts.</p>
+          <div className="flex flex-wrap gap-4 mt-4">
+            {latestEventSlug && (
+              <a href={`/events/${orgSlug}/${latestEventSlug}`} className="bg-brand text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-brand-hover">
+                Sign the waiver
+              </a>
+            )}
+            <button onClick={handleSignOut} className="text-sm text-gray-500 underline">Use a different email</button>
+          </div>
+        </div>
+      )}
+
       {/* Volunteer Found */}
-      {volunteer && (
+      {phase === "ready" && volunteer && (
         <>
           {/* Header with change email */}
           <div className="bg-white rounded-lg shadow p-6">
@@ -305,18 +353,10 @@ export default function VolunteerTimeClock({
                 <p className="text-sm text-gray-500">{volunteer.email}</p>
               </div>
               <button
-                onClick={() => {
-                  setVolunteer(null);
-                  setEmail("");
-                  setError("");
-                  setSuccess("");
-                  setOpenSessions([]);
-                  setExpiredSessions([]);
-                  setSelectedPeople(new Set());
-                }}
+                onClick={handleSignOut}
                 className="text-sm text-gray-500 hover:text-gray-700"
               >
-                Change email
+                Not you? Sign out
               </button>
             </div>
           </div>
@@ -325,9 +365,9 @@ export default function VolunteerTimeClock({
           <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
             {(
               [
-                { key: "clock", label: "Time Clock" },
-                { key: "shifts", label: "My Shifts" },
                 { key: "browse", label: "Browse Shifts" },
+                { key: "shifts", label: "My Shifts" },
+                ...(timeTrackingEnabled ? [{ key: "clock", label: "Time Clock" } as const] : []),
               ] as const
             ).map((tab) => (
               <button
@@ -357,7 +397,6 @@ export default function VolunteerTimeClock({
           {/* Browse Shifts Tab */}
           {activeTab === "browse" && (
             <ShiftSignupBrowser
-              key={shiftsRefreshKey}
               orgId={orgId}
               volunteerEmail={volunteer.email}
               volunteerName={volunteer.name}

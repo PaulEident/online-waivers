@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { escapeHtml as esc } from "./sanitize";
+import { createVolunteerToken } from "./volunteer-session";
 
 const resend = new Resend(process.env.RESEND_API_KEY || "re_placeholder");
 
@@ -43,6 +44,37 @@ function getBaseUrl(): string {
   if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
   // Local dev fallback
   return "http://localhost:3000";
+}
+
+/**
+ * Link to an org's volunteer page that also signs the recipient in (the link
+ * itself proves they own the inbox). Valid for 30 days.
+ */
+export function volunteerPortalUrl(orgSlug: string, email: string): string {
+  const token = createVolunteerToken(email, 30 * 86400);
+  return `${getBaseUrl()}/v/auth?t=${encodeURIComponent(token)}&next=${encodeURIComponent(`/volunteer/${orgSlug}`)}`;
+}
+
+export async function sendVolunteerCodeEmail(email: string, code: string, orgName?: string) {
+  const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
+  await resend.emails.send({
+    from: `Volntir <${fromEmail}>`,
+    to: email,
+    subject: `${code} is your Volntir volunteer code`,
+    text: `Your volunteer code is ${code}. It expires in 15 minutes. If you didn't request it, you can ignore this email.`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 40px 20px;">
+        <h1 style="font-size: 22px; font-weight: bold; color: #111827; margin: 0 0 16px 0; text-align: center;">Your volunteer code</h1>
+        <p style="color: #4B5563; font-size: 15px; line-height: 1.6; text-align: center;">
+          Enter this code${orgName ? ` on the ${esc(orgName)} volunteer page` : ""} to view and sign up for shifts.
+        </p>
+        <p style="font-size: 36px; letter-spacing: 8px; font-weight: 700; color: #111827; text-align: center; margin: 24px 0;">${code}</p>
+        <p style="color: #9CA3AF; font-size: 13px; line-height: 1.5; text-align: center;">
+          This code expires in 15 minutes. If you didn't request it, you can safely ignore this email.
+        </p>
+      </div>
+    `,
+  });
 }
 
 export async function sendPasswordResetEmail(email: string, token: string) {
@@ -214,8 +246,7 @@ export async function sendShiftSignupConfirmationEmail(
   slotEnd: Date,
   orgSlug: string
 ) {
-  const baseUrl = getBaseUrl();
-  const volunteerUrl = `${baseUrl}/volunteer/${orgSlug}`;
+  const volunteerUrl = volunteerPortalUrl(orgSlug, email);
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
 
   await resend.emails.send({
@@ -259,8 +290,7 @@ export async function sendWaitlistNotificationEmail(
   slotEnd: Date,
   orgSlug: string
 ) {
-  const baseUrl = getBaseUrl();
-  const volunteerUrl = `${baseUrl}/volunteer/${orgSlug}`;
+  const volunteerUrl = volunteerPortalUrl(orgSlug, email);
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
 
   await resend.emails.send({
@@ -301,8 +331,7 @@ export async function sendWaitlistPromotionEmail(
   slotEnd: Date,
   orgSlug: string
 ) {
-  const baseUrl = getBaseUrl();
-  const volunteerUrl = `${baseUrl}/volunteer/${orgSlug}`;
+  const volunteerUrl = volunteerPortalUrl(orgSlug, email);
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
 
   await resend.emails.send({
@@ -343,8 +372,7 @@ export async function sendShiftCancellationEmail(
   slotEnd: Date,
   orgSlug: string
 ) {
-  const baseUrl = getBaseUrl();
-  const volunteerUrl = `${baseUrl}/volunteer/${orgSlug}`;
+  const volunteerUrl = volunteerPortalUrl(orgSlug, email);
   const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
 
   await resend.emails.send({

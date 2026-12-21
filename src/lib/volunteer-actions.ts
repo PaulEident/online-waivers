@@ -5,7 +5,99 @@ import { auth } from "./auth";
 import { revalidatePath } from "next/cache";
 import { requireAuth, requireOrgAccess } from "./actions";
 
-import { sendVolunteerHoursEmail, sendAdminVolunteerNotificationEmail } from "./email";
+import { sendVolunteerHoursEmail, sendAdminVolunteerNotificationEmail, sendVolunteerCodeEmail } from "./email";
+import { rateLimit, clientIp } from "./rate-limit";
+import {
+  getVerifiedVolunteerEmail,
+  setVolunteerCookie,
+  clearVolunteerCookie,
+  hashVolunteerCode,
+  generateVolunteerCode,
+} from "./volunteer-session";
+import { getVolunteerProfile, matchFamilyMember, type VolunteerProfile } from "./volunteer-profile";
+
+// ──────────────────────────────────────────
+// Volunteer identity (email code → signed cookie)
+// ──────────────────────────────────────────
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const CODE_TTL_MINUTES = 15;
+const MAX_CODE_ATTEMPTS = 5;
+
+/** Email a 6-digit code. Always reports success so it can't be used to probe which emails have waivers. */
+export async function requestVolunteerCode(rawEmail: string, orgId?: string) {
+  const email = (rawEmail || "").trim().toLowerCase();
+  if (!EMAIL_RE.test(email) || email.length > 254) return { error: "Please enter a valid email address" };
+
+  const ip = await clientIp();
+  const allowed =
+    (await rateLimit(`vcode:email:${email}`, 5, 15 * 60)) && (await rateLimit(`vcode:ip:${ip}`, 20, 3600));
+  if (!allowed) return { error: "Too many codes requested. Please wait a few minutes and try again." };
+
+  const code = generateVolunteerCode();
+  await prisma.volunteerLoginCode.create({
+    data: {
+      email,
+      codeHash: hashVolunteerCode(email, code),
+      expiresAt: new Date(Date.now() + CODE_TTL_MINUTES * 60000),
+    },
+  });
+
+  if (!process.env.RESEND_API_KEY && process.env.VERCEL_ENV !== "production") {
+    // Local development without email: print the code instead of sending it.
+    console.log(`[dev] volunteer code for ${email}: ${code}`);
+    return { success: true };
+  }
+
+  const org = orgId ? await prisma.organization.findUnique({ where: { id: orgId }, select: { name: true } }) : null;
+  try {
+    await sendVolunteerCodeEmail(email, code, org?.name);
+  } catch (e) {
+    console.error("Volunteer code email error:", e);
+    return { error: "We couldn't send the email. Please try again." };
+  }
+  return { success: true };
+}
+
+export async function verifyVolunteerCode(rawEmail: string, rawCode: string) {
+  const email = (rawEmail || "").trim().toLowerCase();
+  const code = (rawCode || "").replace(/\D/g, "");
+  if (!email || code.length !== 6) return { error: "Enter the 6-digit code from your email" };
+
+  const record = await prisma.volunteerLoginCode.findFirst({
+    where: { email, usedAt: null, expiresAt: { gt: new Date() } },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!record || record.attempts >= MAX_CODE_ATTEMPTS) {
+    return { error: "That code has expired. Request a new one." };
+  }
+  if (record.codeHash !== hashVolunteerCode(email, code)) {
+    await prisma.volunteerLoginCode.update({ where: { id: record.id }, data: { attempts: { increment: 1 } } });
+    return { error: "That code isn't right. Check the email and try again." };
+  }
+  await prisma.volunteerLoginCode.update({ where: { id: record.id }, data: { usedAt: new Date() } });
+  await setVolunteerCookie(email);
+
+  // A signed-in account with this address is now proven to own it.
+  const session = await auth();
+  if (session?.user?.id) {
+    await prisma.user.updateMany({
+      where: { id: session.user.id, email: { equals: email, mode: "insensitive" }, emailVerified: null },
+      data: { emailVerified: new Date() },
+    });
+  }
+  return { success: true };
+}
+
+export async function signOutVolunteer() {
+  await clearVolunteerCookie();
+  return { success: true };
+}
+
+/** The verified volunteer email for this browser (or null). */
+export async function getVolunteerEmail() {
+  return getVerifiedVolunteerEmail();
+}
 
 // ──────────────────────────────────────────
 // Volunteer lookup
@@ -17,52 +109,21 @@ interface VolunteerInfo {
   familyMembers: { firstName: string; lastName: string }[];
 }
 
-export async function lookupVolunteerByEmail(
-  orgId: string,
-  email: string
-): Promise<{ error?: string; volunteer?: VolunteerInfo; openSessions?: Array<{ id: string; volunteerName: string; familyMemberName: string | null; clockIn: Date }>; expiredSessions?: Array<{ id: string; volunteerName: string; familyMemberName: string | null; clockIn: Date }> }> {
-  // Find org and check time tracking is enabled
-  const config = await prisma.volunteerTimeConfig.findUnique({
-    where: { organizationId: orgId },
-  });
-  if (config && !config.enabled) {
-    return { error: "Volunteer time tracking is not available for this organization" };
-  }
+type SessionRow = { id: string; volunteerName: string; familyMemberName: string | null; clockIn: Date };
 
-  // Find all waivers for this email in this org
-  const waivers = await prisma.waiver.findMany({
-    where: {
-      email: email.toLowerCase(),
-      event: { orgId },
-    },
-    select: {
-      firstName: true,
-      lastName: true,
-      familyMembers: true,
-    },
-  });
+/** Load the verified volunteer's profile + open/expired time-clock sessions for an org. */
+export async function getVolunteerSession(
+  orgId: string
+): Promise<{ error?: string; needsVerification?: boolean; noWaiver?: boolean; email?: string; volunteer?: VolunteerInfo; timeTrackingEnabled?: boolean; openSessions?: SessionRow[]; expiredSessions?: SessionRow[] }> {
+  const email = await getVerifiedVolunteerEmail();
+  if (!email) return { needsVerification: true };
 
-  if (waivers.length === 0) {
-    return { error: "No waiver on file for this email. You need a signed waiver to log volunteer hours." };
-  }
+  const config = await prisma.volunteerTimeConfig.findUnique({ where: { organizationId: orgId } });
+  const timeTrackingEnabled = !config || config.enabled;
 
-  // Use first waiver's name as primary
-  const primaryWaiver = waivers[0];
-  const name = `${primaryWaiver.firstName} ${primaryWaiver.lastName}`;
-
-  // Deduplicate family members across all waivers (case-insensitive firstName + lastName)
-  const seen = new Set<string>();
-  const familyMembers: { firstName: string; lastName: string }[] = [];
-  for (const waiver of waivers) {
-    if (!waiver.familyMembers) continue;
-    const members = waiver.familyMembers as Array<{ firstName: string; lastName: string; age?: number }>;
-    for (const member of members) {
-      const key = `${member.firstName.toLowerCase()}|${member.lastName.toLowerCase()}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        familyMembers.push({ firstName: member.firstName, lastName: member.lastName });
-      }
-    }
+  const profile = await getVolunteerProfile(orgId, email);
+  if (!profile) {
+    return { noWaiver: true, email, error: "No waiver on file for this email. Sign a waiver first, then come back to pick shifts." };
   }
 
   // Check for auto-expire: flag open sessions past the threshold
@@ -72,7 +133,7 @@ export async function lookupVolunteerByEmail(
   await prisma.volunteerTimeLog.updateMany({
     where: {
       organizationId: orgId,
-      volunteerEmail: email.toLowerCase(),
+      volunteerEmail: email,
       clockOut: null,
       status: "PENDING",
       clockIn: { lt: expireThreshold },
@@ -80,34 +141,55 @@ export async function lookupVolunteerByEmail(
     data: { status: "EXPIRED" },
   });
 
-  // Fetch open sessions (still clocked in)
-  const openSessions = await prisma.volunteerTimeLog.findMany({
-    where: {
-      organizationId: orgId,
-      volunteerEmail: email.toLowerCase(),
-      clockOut: null,
-      status: "PENDING",
-    },
-    select: { id: true, volunteerName: true, familyMemberName: true, clockIn: true },
-    orderBy: { clockIn: "desc" },
-  });
-
-  // Fetch expired sessions (need resolution)
-  const expiredSessions = await prisma.volunteerTimeLog.findMany({
-    where: {
-      organizationId: orgId,
-      volunteerEmail: email.toLowerCase(),
-      status: "EXPIRED",
-    },
-    select: { id: true, volunteerName: true, familyMemberName: true, clockIn: true },
-    orderBy: { clockIn: "desc" },
-  });
+  const select = { id: true, volunteerName: true, familyMemberName: true, clockIn: true };
+  const [openSessions, expiredSessions] = await Promise.all([
+    prisma.volunteerTimeLog.findMany({
+      where: { organizationId: orgId, volunteerEmail: email, clockOut: null, status: "PENDING" },
+      select,
+      orderBy: { clockIn: "desc" },
+    }),
+    prisma.volunteerTimeLog.findMany({
+      where: { organizationId: orgId, volunteerEmail: email, status: "EXPIRED" },
+      select,
+      orderBy: { clockIn: "desc" },
+    }),
+  ]);
 
   return {
-    volunteer: { name, email: email.toLowerCase(), familyMembers },
+    email,
+    volunteer: { name: profile.name, email, familyMembers: profile.familyMembers },
+    timeTrackingEnabled,
     openSessions,
     expiredSessions,
   };
+}
+
+/** Verified email + waiver profile, or an error response. */
+async function requireVolunteer(orgId: string) {
+  const email = await getVerifiedVolunteerEmail();
+  if (!email) return { error: "Please verify your email to continue." } as const;
+  const profile = await getVolunteerProfile(orgId, email);
+  if (!profile) return { error: "No waiver on file for this email." } as const;
+  return { email, profile } as const;
+}
+
+async function requireTimeTracking(orgId: string) {
+  const config = await prisma.volunteerTimeConfig.findUnique({ where: { organizationId: orgId } });
+  return !config || config.enabled;
+}
+
+/** Map requested family-member names to canonical ones, rejecting names not on a waiver. */
+function resolvePeople(profile: VolunteerProfile, familyMemberNames: (string | null | undefined)[]) {
+  const people: (string | null)[] = [];
+  for (const raw of familyMemberNames) {
+    const match = matchFamilyMember(profile, raw);
+    if (match === null) return { error: `${raw} isn't listed on your waiver` } as const;
+    const value = match || null;
+    if (!people.includes(value)) people.push(value);
+  }
+  if (people.length === 0) return { error: "Select at least one person" } as const;
+  if (people.length > 21) return { error: "Too many people selected" } as const;
+  return { people } as const;
 }
 
 // ──────────────────────────────────────────
@@ -115,51 +197,47 @@ export async function lookupVolunteerByEmail(
 // ──────────────────────────────────────────
 
 interface ClockInEntry {
-  volunteerName: string;
+  /** Ignored — the signer's name always comes from their waiver. */
+  volunteerName?: string;
   familyMemberName?: string;
 }
 
-export async function clockIn(
-  orgId: string,
-  email: string,
-  entries: ClockInEntry[]
-) {
+export async function clockIn(orgId: string, entries: ClockInEntry[]) {
+  const v = await requireVolunteer(orgId);
+  if ("error" in v) return { error: v.error };
+  if (!(await requireTimeTracking(orgId))) return { error: "Time tracking is turned off for this organization" };
+  if (!Array.isArray(entries)) return { error: "Select at least one person" };
+
+  const resolved = resolvePeople(v.profile, entries.map((e) => e?.familyMemberName));
+  if ("error" in resolved) return { error: resolved.error };
+
   const session = await auth();
   const userId = session?.user?.id || null;
 
-  // Verify waiver exists
-  const waiverCount = await prisma.waiver.count({
-    where: { email: email.toLowerCase(), event: { orgId } },
-  });
-  if (waiverCount === 0) {
-    return { error: "No waiver on file" };
-  }
-
   // Check for already-open sessions for these people
-  for (const entry of entries) {
+  for (const familyMemberName of resolved.people) {
     const existing = await prisma.volunteerTimeLog.findFirst({
       where: {
         organizationId: orgId,
-        volunteerEmail: email.toLowerCase(),
-        familyMemberName: entry.familyMemberName || null,
+        volunteerEmail: v.email,
+        familyMemberName,
         clockOut: null,
         status: "PENDING",
       },
     });
     if (existing) {
-      const who = entry.familyMemberName || entry.volunteerName;
-      return { error: `${who} is already clocked in` };
+      return { error: `${familyMemberName || v.profile.name} is already clocked in` };
     }
   }
 
   const now = new Date();
   await prisma.volunteerTimeLog.createMany({
-    data: entries.map((entry) => ({
+    data: resolved.people.map((familyMemberName) => ({
       organizationId: orgId,
       userId,
-      volunteerEmail: email.toLowerCase(),
-      volunteerName: entry.volunteerName,
-      familyMemberName: entry.familyMemberName || null,
+      volunteerEmail: v.email,
+      volunteerName: v.profile.name,
+      familyMemberName,
       clockIn: now,
       isManualEntry: false,
       status: "PENDING" as const,
@@ -171,20 +249,26 @@ export async function clockIn(
 }
 
 export async function clockOut(timeLogId: string) {
+  const email = await getVerifiedVolunteerEmail();
+  if (!email) return { error: "Please verify your email to continue." };
+
   const log = await prisma.volunteerTimeLog.findUnique({
     where: { id: timeLogId },
     include: { organization: { select: { name: true, id: true } } },
   });
-  if (!log) return { error: "Time log not found" };
+  // Same error for "missing" and "not yours" so IDs can't be probed.
+  if (!log || log.volunteerEmail !== email) return { error: "Time log not found" };
   if (log.clockOut) return { error: "Already clocked out" };
 
   const now = new Date();
   const totalMinutes = Math.round((now.getTime() - log.clockIn.getTime()) / 60000);
 
-  await prisma.volunteerTimeLog.update({
-    where: { id: timeLogId },
+  // Conditional update: a double-click can't clock out (and email) twice.
+  const updated = await prisma.volunteerTimeLog.updateMany({
+    where: { id: timeLogId, clockOut: null },
     data: { clockOut: now, totalMinutes },
   });
+  if (updated.count === 0) return { error: "Already clocked out" };
 
   // Send batched email notifications
   try {
@@ -203,7 +287,7 @@ export async function clockOut(timeLogId: string) {
 // Email helper (batches entries per parent)
 // ──────────────────────────────────────────
 
-export async function sendClockOutEmails(
+async function sendClockOutEmails(
   orgId: string,
   orgName: string,
   volunteerEmail: string,
@@ -231,22 +315,30 @@ export async function sendClockOutEmails(
   }
 }
 
+const MAX_SESSION_MINUTES = 24 * 60;
+
 export async function resolveExpiredSession(
   timeLogId: string,
   actualEndTime: string
 ) {
+  const email = await getVerifiedVolunteerEmail();
+  if (!email) return { error: "Please verify your email to continue." };
+
   const log = await prisma.volunteerTimeLog.findUnique({
     where: { id: timeLogId },
   });
-  if (!log) return { error: "Time log not found" };
+  if (!log || log.volunteerEmail !== email) return { error: "Time log not found" };
   if (log.status !== "EXPIRED") return { error: "Session is not expired" };
 
   const clockOut = new Date(actualEndTime);
+  if (isNaN(clockOut.getTime())) return { error: "Please enter a valid end time" };
   if (clockOut <= log.clockIn) {
     return { error: "End time must be after start time" };
   }
+  if (clockOut > new Date(Date.now() + 5 * 60000)) return { error: "End time can't be in the future" };
 
   const totalMinutes = Math.round((clockOut.getTime() - log.clockIn.getTime()) / 60000);
+  if (totalMinutes > MAX_SESSION_MINUTES) return { error: "A single session can't be longer than 24 hours" };
 
   await prisma.volunteerTimeLog.update({
     where: { id: timeLogId },
@@ -262,28 +354,27 @@ export async function resolveExpiredSession(
 // ──────────────────────────────────────────
 
 interface ManualEntryInput {
-  volunteerName: string;
+  /** Ignored — the signer's name always comes from their waiver. */
+  volunteerName?: string;
   familyMemberName?: string;
   date: string;
   startTime: string;
   endTime: string;
 }
 
-export async function submitManualEntry(
-  orgId: string,
-  email: string,
-  entries: ManualEntryInput[]
-) {
+export async function submitManualEntry(orgId: string, entries: ManualEntryInput[]) {
+  const v = await requireVolunteer(orgId);
+  if ("error" in v) return { error: v.error };
+  if (!(await requireTimeTracking(orgId))) return { error: "Time tracking is turned off for this organization" };
+  if (!Array.isArray(entries) || entries.length === 0) return { error: "Select at least one person" };
+  if (entries.length > 21) return { error: "Too many entries" };
+
+  if (!(await rateLimit(`manual-hours:${v.email}`, 30, 3600))) {
+    return { error: "Too many entries submitted. Please try again later." };
+  }
+
   const session = await auth();
   const userId = session?.user?.id || null;
-
-  // Verify waiver exists
-  const waiverCount = await prisma.waiver.count({
-    where: { email: email.toLowerCase(), event: { orgId } },
-  });
-  if (waiverCount === 0) {
-    return { error: "No waiver on file" };
-  }
 
   const org = await prisma.organization.findUnique({
     where: { id: orgId },
@@ -291,48 +382,43 @@ export async function submitManualEntry(
   });
   if (!org) return { error: "Organization not found" };
 
-  const createdLogs: Array<{ volunteerName: string; familyMemberName: string | null; clockIn: Date; clockOut: Date; totalMinutes: number }> = [];
-
+  // Validate everything before writing anything.
+  const rows: Array<{ volunteerName: string; familyMemberName: string | null; clockIn: Date; clockOut: Date; totalMinutes: number }> = [];
   for (const entry of entries) {
+    const match = matchFamilyMember(v.profile, entry?.familyMemberName);
+    if (match === null) return { error: `${entry?.familyMemberName} isn't listed on your waiver` };
+    const who = match || v.profile.name;
+
     const clockIn = new Date(`${entry.date}T${entry.startTime}`);
     const clockOut = new Date(`${entry.date}T${entry.endTime}`);
-
+    if (isNaN(clockIn.getTime()) || isNaN(clockOut.getTime())) return { error: "Please enter a valid date and times" };
     if (clockOut <= clockIn) {
-      return { error: `End time must be after start time for ${entry.familyMemberName || entry.volunteerName}` };
+      return { error: `End time must be after start time for ${who}` };
     }
-
     const totalMinutes = Math.round((clockOut.getTime() - clockIn.getTime()) / 60000);
-
-    await prisma.volunteerTimeLog.create({
-      data: {
-        organizationId: orgId,
-        userId,
-        volunteerEmail: email.toLowerCase(),
-        volunteerName: entry.volunteerName,
-        familyMemberName: entry.familyMemberName || null,
-        clockIn,
-        clockOut,
-        totalMinutes,
-        isManualEntry: true,
-        status: "PENDING",
-      },
-    });
-
-    createdLogs.push({
-      volunteerName: entry.volunteerName,
-      familyMemberName: entry.familyMemberName || null,
-      clockIn,
-      clockOut,
-      totalMinutes,
-    });
+    if (totalMinutes > MAX_SESSION_MINUTES) return { error: "A single entry can't be longer than 24 hours" };
+    rows.push({ volunteerName: v.profile.name, familyMemberName: match || null, clockIn, clockOut, totalMinutes });
   }
 
-  if (createdLogs.length > 0) {
-    try {
-      await sendClockOutEmails(orgId, org.name, email, createdLogs);
-    } catch (e) {
-      console.error("Manual entry email error:", e);
-    }
+  await prisma.volunteerTimeLog.createMany({
+    data: rows.map((r) => ({
+      organizationId: orgId,
+      userId,
+      volunteerEmail: v.email,
+      volunteerName: r.volunteerName,
+      familyMemberName: r.familyMemberName,
+      clockIn: r.clockIn,
+      clockOut: r.clockOut,
+      totalMinutes: r.totalMinutes,
+      isManualEntry: true,
+      status: "PENDING" as const,
+    })),
+  });
+
+  try {
+    await sendClockOutEmails(orgId, org.name, v.email, rows);
+  } catch (e) {
+    console.error("Manual entry email error:", e);
   }
 
   revalidatePath(`/volunteer`);

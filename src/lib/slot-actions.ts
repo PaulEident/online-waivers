@@ -9,6 +9,8 @@ import {
   sendWaitlistPromotionEmail,
   sendShiftCancellationEmail,
 } from "./email";
+import { getVerifiedVolunteerEmail } from "./volunteer-session";
+import { getVolunteerProfile, matchFamilyMember } from "./volunteer-profile";
 
 // ──────────────────────────────────────────
 // Types
@@ -378,12 +380,13 @@ export async function getEventShiftsPublic(eventId: string) {
   }));
 }
 
-export async function signupForSlot(
-  slotId: string,
-  email: string,
-  volunteerName: string,
-  familyMemberName: string = ""
-) {
+/**
+ * Sign the verified volunteer (or a family member on their waiver) up for a
+ * slot. Identity comes from the volunteer session — never from client input.
+ */
+export async function signupForSlot(slotId: string, familyMemberNameInput: string = "") {
+  const email = await getVerifiedVolunteerEmail();
+  if (!email) return { error: "Please verify your email to sign up for shifts." };
   const slot = await prisma.volunteerSlot.findUnique({
     where: { id: slotId },
     include: {
@@ -403,13 +406,14 @@ export async function signupForSlot(
   });
   if (!slot) return { error: "Slot not found" };
 
-  // Verify org-level waiver exists
-  const waiverCount = await prisma.waiver.count({
-    where: { email: email.toLowerCase(), event: { orgId: slot.shift.event.orgId } },
-  });
-  if (waiverCount === 0) {
+  // Verify org-level waiver exists; names come from the waiver.
+  const profile = await getVolunteerProfile(slot.shift.event.orgId, email);
+  if (!profile) {
     return { error: "No waiver on file. You need a signed waiver to sign up for shifts." };
   }
+  const familyMemberName = matchFamilyMember(profile, familyMemberNameInput);
+  if (familyMemberName === null) return { error: `${familyMemberNameInput} isn't listed on your waiver` };
+  const volunteerName = profile.name;
 
   // Reject past slots
   if (slot.startTime < new Date()) {
@@ -518,7 +522,9 @@ export async function signupForSlot(
   }
 }
 
-export async function cancelSlotSignup(signupId: string, email: string) {
+export async function cancelSlotSignup(signupId: string) {
+  const email = await getVerifiedVolunteerEmail();
+  if (!email) return { error: "Please verify your email to manage your shifts." };
   const signup = await prisma.volunteerSlotSignup.findUnique({
     where: { id: signupId },
     include: {
@@ -538,10 +544,8 @@ export async function cancelSlotSignup(signupId: string, email: string) {
       },
     },
   });
-  if (!signup) return { error: "Signup not found" };
-  if (signup.volunteerEmail !== email.toLowerCase()) {
-    return { error: "Not authorized to cancel this signup" };
-  }
+  // Same error for "missing" and "not yours" so IDs can't be probed.
+  if (!signup || signup.volunteerEmail !== email) return { error: "Signup not found" };
   if (signup.status === "CANCELLED") {
     return { error: "Already cancelled" };
   }
@@ -610,10 +614,12 @@ export async function cancelSlotSignup(signupId: string, email: string) {
   return { success: true };
 }
 
-export async function getVolunteerSlotSignups(orgId: string, email: string) {
+export async function getVolunteerSlotSignups(orgId: string) {
+  const email = await getVerifiedVolunteerEmail();
+  if (!email) return [];
   return prisma.volunteerSlotSignup.findMany({
     where: {
-      volunteerEmail: email.toLowerCase(),
+      volunteerEmail: email,
       status: { not: "CANCELLED" },
       slot: {
         shift: {
@@ -639,8 +645,8 @@ export async function getVolunteerSlotSignups(orgId: string, email: string) {
   });
 }
 
-export async function getOrgUpcomingShifts(orgId: string, email?: string) {
-  const viewer = (email || "").trim().toLowerCase();
+export async function getOrgUpcomingShifts(orgId: string) {
+  const viewer = (await getVerifiedVolunteerEmail()) || "";
   const shifts = await prisma.volunteerShift.findMany({
     where: {
       event: { orgId },
