@@ -33,7 +33,12 @@ export default function OrgMemberList({ orgId, members }: OrgMemberListProps) {
   };
 
   const handleRemove = async (memberId: string) => {
-    await removeOrgMember(orgId, memberId);
+    setError("");
+    const result = await removeOrgMember(orgId, memberId);
+    if (result && "error" in result && result.error) {
+      setError(result.error);
+      return;
+    }
     router.refresh();
   };
 

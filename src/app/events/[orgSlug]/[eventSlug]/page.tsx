@@ -4,8 +4,8 @@ import { getEventBySlug } from "@/lib/actions";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import EventWaiverForm from "@/components/EventWaiverForm";
-import { sanitizeHtml, escapeHtml } from "@/lib/sanitize";
-import { formatEventDate, formatEventDateForTemplate } from "@/lib/dates";
+import { renderWaiverTemplate } from "@/lib/waiver-render";
+import { formatEventDate } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -42,18 +42,8 @@ export default async function EventWaiverPage({
     userMarketingOptIn = dbUser?.marketingOptIn ?? null;
   }
 
-  // Use event-level template, fall back to org template for legacy events
-  const templateSource = event.waiverTemplate || event.org.waiverTemplate;
-
-  // Render waiver template with variables — escape interpolated values to prevent XSS
-  const renderedTemplate = sanitizeHtml(
-    templateSource
-      .replace(/\{\{ORG_NAME\}\}/g, escapeHtml(event.org.name))
-      .replace(/\{\{EVENT_NAME\}\}/g, escapeHtml(event.name))
-      .replace(/\{\{EVENT_DATE\}\}/g, escapeHtml(formatEventDateForTemplate(event.date, event.endDate)))
-      .replace(/\{\{EVENT_LOCATION\}\}/g, escapeHtml(event.location || "TBD"))
-      .replace(/\{\{YEAR\}\}/g, new Date().getFullYear().toString())
-  );
+  // Render waiver template with variables (escaped + sanitized)
+  const renderedTemplate = renderWaiverTemplate(event);
 
   // Build participant auth URL with event context
   const currentPath = `/events/${orgSlug}/${eventSlug}`;
