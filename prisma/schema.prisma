@@ -166,6 +166,7 @@ model Event {
   org      Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
   waivers  Waiver[]
   checkIns CheckIn[]
+  waiverCheckIns WaiverCheckIn[]
   managers EventManager[]
   volunteerTimeLogs VolunteerTimeLog[]
   volunteerShifts   VolunteerShift[]
@@ -251,6 +252,8 @@ model Waiver {
 
   @@unique([userId, eventId])
   @@unique([email, eventId])
+
+  checkIn WaiverCheckIn?
 }
 
 model CheckIn {
@@ -392,6 +395,8 @@ model VolunteerSlotSignup {
   status           SlotSignupStatus
   waitlistPosition Int?
   cancelledAt      DateTime?
+  /// Set when the day-before reminder email went out.
+  reminderSentAt   DateTime?
 
   slot VolunteerSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
 
@@ -401,6 +406,21 @@ model VolunteerSlotSignup {
   @@unique([slotId, volunteerEmail, familyMemberName])
   @@index([volunteerEmail])
   @@index([slotId, status])
+}
+
+/// Day-of check-in keyed by waiver, so guests (no account) can be checked in.
+/// The older CheckIn table (keyed by user) is still read for history.
+model WaiverCheckIn {
+  id          String   @id @default(cuid())
+  waiverId    String   @unique
+  eventId     String
+  checkedInBy String
+  checkedInAt DateTime @default(now())
+
+  waiver Waiver @relation(fields: [waiverId], references: [id], onDelete: Cascade)
+  event  Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
 }
 
 // ──────────────────────────────────────────

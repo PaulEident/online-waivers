@@ -136,8 +136,8 @@ export function instantToFloating(instant: Date, tz: string | null | undefined):
 }
 
 /** "Now" as a floating wall-clock Date in `tz` — compare against event/slot times. */
-export function nowFloating(tz: string | null | undefined): Date {
-  return instantToFloating(new Date(), tz);
+export function nowFloating(tz: string | null | undefined, now: Date = new Date()): Date {
+  return instantToFloating(now, tz);
 }
 
 /** The real instant for a floating wall-clock Date (or "YYYY-MM-DDTHH:MM" string) in `tz`. */

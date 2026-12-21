@@ -10,6 +10,14 @@ import {
   updateSlot,
   deleteSlot,
 } from "@/lib/slot-actions";
+import {
+  adminAddSignup,
+  adminRemoveSignup,
+  adminMoveSignup,
+  rescheduleShift,
+  getEventVolunteerEmails,
+} from "@/lib/organizer-actions";
+import MessageVolunteers from "./MessageVolunteers";
 
 interface SlotSignup {
   id: string;
@@ -80,6 +88,13 @@ export default function ShiftManager({
   const [editCapacity, setEditCapacity] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [addFor, setAddFor] = useState<string | null>(null);
+  const [addEmail, setAddEmail] = useState("");
+  const [addFamily, setAddFamily] = useState("");
+  const [movingSignup, setMovingSignup] = useState<string | null>(null);
+  const [rescheduling, setRescheduling] = useState<string | null>(null);
+  const [newShiftStart, setNewShiftStart] = useState("");
 
   // Form state
   const [title, setTitle] = useState("");
@@ -266,6 +281,76 @@ export default function ShiftManager({
     router.refresh();
   }
 
+  const allSlots = shifts.flatMap((sh) =>
+    sh.slots.map((sl) => ({ id: sl.id, label: `${sh.title} · ${formatDate(sl.startTime)} ${formatTime(sl.startTime)}` }))
+  );
+  const totalCapacity = shifts.reduce((n, sh) => n + sh.slots.reduce((m, sl) => m + sl.maxVolunteers, 0), 0);
+  const totalFilled = shifts.reduce(
+    (n, sh) => n + sh.slots.reduce((m, sl) => m + Math.min(sl.maxVolunteers, sl.signups.filter((x) => x.status === "CONFIRMED").length), 0),
+    0
+  );
+  const totalWaitlist = shifts.reduce((n, sh) => n + sh.slots.reduce((m, sl) => m + sl.signups.filter((x) => x.status === "WAITLISTED").length, 0), 0);
+  const openSlotsCount = shifts.reduce(
+    (n, sh) => n + sh.slots.filter((sl) => sl.signups.filter((x) => x.status === "CONFIRMED").length < sl.maxVolunteers).length,
+    0
+  );
+
+  async function run(fn: () => Promise<{ error?: string; success?: boolean } | undefined>, ok?: string) {
+    setLoading(true);
+    setError("");
+    setNotice("");
+    const result = await fn();
+    setLoading(false);
+    if (result?.error) {
+      setError(result.error);
+      return false;
+    }
+    if (ok) setNotice(ok);
+    router.refresh();
+    return true;
+  }
+
+  async function handleAddSignup(slotId: string) {
+    const done = await run(() => adminAddSignup(slotId, addEmail, addFamily), "Volunteer added and emailed.");
+    if (done) {
+      setAddFor(null);
+      setAddEmail("");
+      setAddFamily("");
+    }
+  }
+
+  async function handleRemoveSignup(signupId: string, who: string) {
+    if (!confirm(`Remove ${who} from this slot? They'll get a cancellation email and the waitlist moves up.`)) return;
+    await run(() => adminRemoveSignup(signupId), `${who} removed.`);
+  }
+
+  async function handleMoveSignup(signupId: string, targetSlotId: string) {
+    if (!targetSlotId) return;
+    const done = await run(() => adminMoveSignup(signupId, targetSlotId), "Moved and emailed.");
+    if (done) setMovingSignup(null);
+  }
+
+  async function handleReschedule(shiftId: string, signupCount: number) {
+    if (!newShiftStart) return;
+    if (signupCount > 0 && !confirm(`Move this shift? ${signupCount} signed-up volunteer(s) will be emailed the new time.`)) return;
+    const done = await run(() => rescheduleShift(shiftId, newShiftStart), "Shift time updated.");
+    if (done) setRescheduling(null);
+  }
+
+  async function handleCopyEmails() {
+    const emails = await getEventVolunteerEmails(eventId);
+    if (emails.length === 0) {
+      setNotice("No volunteers signed up yet.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(emails.join(", "));
+      setNotice(`Copied ${emails.length} email${emails.length === 1 ? "" : "s"} to the clipboard.`);
+    } catch {
+      window.prompt("Copy these emails:", emails.join(", "));
+    }
+  }
+
   // Group shifts by date
   const shiftsByDate = shifts.reduce<Record<string, Shift[]>>((acc, shift) => {
     const key = formatDateKey(shift.startTime);
@@ -288,11 +373,49 @@ export default function ShiftManager({
         </button>
       </div>
 
-      {error && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4">
-          <p className="text-red-700 text-sm">{error}</p>
+      {shifts.length > 0 && (
+        <div className="mb-4 space-y-3">
+          <dl className="grid grid-cols-3 gap-2 text-center">
+            <div className="bg-gray-50 rounded-lg p-2">
+              <dt className="text-xs text-gray-500">Spots filled</dt>
+              <dd className="text-lg font-bold text-gray-900">{totalFilled}/{totalCapacity}</dd>
+            </div>
+            <div className="bg-gray-50 rounded-lg p-2">
+              <dt className="text-xs text-gray-500">Slots with openings</dt>
+              <dd className={`text-lg font-bold ${openSlotsCount > 0 ? "text-amber-700" : "text-green-700"}`}>{openSlotsCount}</dd>
+            </div>
+            <div className="bg-gray-50 rounded-lg p-2">
+              <dt className="text-xs text-gray-500">Waitlisted</dt>
+              <dd className="text-lg font-bold text-gray-900">{totalWaitlist}</dd>
+            </div>
+          </dl>
+          <div className="flex flex-wrap gap-2 text-sm">
+            <MessageVolunteers eventId={eventId} shifts={shifts.map((sh) => ({ id: sh.id, title: sh.title }))} />
+            <button onClick={handleCopyEmails} className="px-3 py-1.5 border border-gray-300 rounded-lg hover:bg-gray-50">
+              Copy emails
+            </button>
+            <a href={`/admin/event/${eventId}/roster`} target="_blank" className="px-3 py-1.5 border border-gray-300 rounded-lg hover:bg-gray-50">
+              Print roster
+            </a>
+            <a href={`/api/admin/events/${eventId}/export?type=signups`} className="px-3 py-1.5 border border-gray-300 rounded-lg hover:bg-gray-50">
+              Export signups (CSV)
+            </a>
+          </div>
         </div>
       )}
+
+      <div aria-live="polite">
+        {error && (
+          <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4">
+            <p className="text-red-700 text-sm">{error}</p>
+          </div>
+        )}
+        {notice && (
+          <div className="bg-green-50 border border-green-200 rounded-lg p-3 mb-4">
+            <p className="text-green-700 text-sm">{notice}</p>
+          </div>
+        )}
+      </div>
 
       {/* Create Shift Form */}
       {showForm && (
@@ -594,9 +717,44 @@ export default function ShiftManager({
                           <p className="text-sm text-gray-600 mb-4">{shift.description}</p>
                         )}
 
-                        <p className="text-xs text-gray-400 mb-3">
-                          To change times, delete this shift and create a new one.
-                        </p>
+                        <div className="mb-3 text-sm">
+                          {rescheduling === shift.id ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label htmlFor={`resched-${shift.id}`} className="text-gray-600">New start</label>
+                              <input
+                                id={`resched-${shift.id}`}
+                                type="datetime-local"
+                                value={newShiftStart}
+                                onChange={(e) => setNewShiftStart(e.target.value)}
+                                className="rounded border border-gray-300 px-2 py-1 text-sm"
+                              />
+                              <button
+                                onClick={() =>
+                                  handleReschedule(
+                                    shift.id,
+                                    shift.slots.reduce((n, sl) => n + sl.signups.filter((x) => x.status !== "CANCELLED").length, 0)
+                                  )
+                                }
+                                disabled={loading || !newShiftStart}
+                                className="bg-brand text-white px-3 py-1 rounded text-sm disabled:opacity-50"
+                              >
+                                Move shift
+                              </button>
+                              <button onClick={() => setRescheduling(null)} className="text-gray-600 px-2 py-1 text-sm">Cancel</button>
+                              <p className="w-full text-xs text-gray-500">All slots move together and keep their volunteers, who are emailed the new time.</p>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                setRescheduling(shift.id);
+                                setNewShiftStart(new Date(shift.startTime).toISOString().slice(0, 16));
+                              }}
+                              className="text-sm text-gray-600 hover:text-gray-800 px-3 py-1 border border-gray-200 rounded"
+                            >
+                              Change time
+                            </button>
+                          )}
+                        </div>
 
                         {/* Slot Table */}
                         <table className="w-full text-sm">
@@ -645,12 +803,69 @@ export default function ShiftManager({
                                                 {signup.familyMemberName && ` (${signup.familyMemberName})`}
                                               </span>
                                               <span className="text-gray-400">{signup.volunteerEmail}</span>
+                                              <span className="ml-auto flex items-center gap-2">
+                                                {movingSignup === signup.id ? (
+                                                  <select
+                                                    aria-label="Move to slot"
+                                                    defaultValue=""
+                                                    onChange={(e) => handleMoveSignup(signup.id, e.target.value)}
+                                                    className="rounded border border-gray-300 px-1 py-0.5 text-xs max-w-[12rem]"
+                                                  >
+                                                    <option value="" disabled>Move to…</option>
+                                                    {allSlots.filter((o) => o.id !== slot.id).map((o) => (
+                                                      <option key={o.id} value={o.id}>{o.label}</option>
+                                                    ))}
+                                                  </select>
+                                                ) : (
+                                                  <button onClick={() => setMovingSignup(signup.id)} className="text-gray-500 hover:text-brand">Move</button>
+                                                )}
+                                                <button
+                                                  onClick={() => handleRemoveSignup(signup.id, signup.familyMemberName || signup.volunteerName)}
+                                                  className="text-red-500 hover:text-red-700"
+                                                >
+                                                  Remove
+                                                </button>
+                                              </span>
                                             </div>
                                           ))}
                                       </div>
                                     )}
                                     {isSlotExpanded && slot.signups.filter((s) => s.status !== "CANCELLED").length === 0 && (
                                       <p className="mt-1 text-xs text-gray-400 pl-2">No signups</p>
+                                    )}
+                                    {isSlotExpanded && (
+                                      addFor === slot.id ? (
+                                        <div className="mt-2 pl-2 flex flex-wrap items-center gap-2 text-xs">
+                                          <input
+                                            type="email"
+                                            aria-label="Volunteer email"
+                                            placeholder="Email on their waiver"
+                                            value={addEmail}
+                                            onChange={(e) => setAddEmail(e.target.value)}
+                                            className="rounded border border-gray-300 px-2 py-1 w-48"
+                                          />
+                                          <input
+                                            type="text"
+                                            aria-label="Family member (optional)"
+                                            placeholder="Family member (optional)"
+                                            value={addFamily}
+                                            onChange={(e) => setAddFamily(e.target.value)}
+                                            className="rounded border border-gray-300 px-2 py-1 w-40"
+                                          />
+                                          <button
+                                            onClick={() => handleAddSignup(slot.id)}
+                                            disabled={loading || !addEmail}
+                                            className="bg-brand text-white px-2 py-1 rounded disabled:opacity-50"
+                                          >
+                                            Add
+                                          </button>
+                                          <button onClick={() => setAddFor(null)} className="text-gray-500">Cancel</button>
+                                        </div>
+                                      ) : (
+                                        <button onClick={() => setAddFor(slot.id)} className="mt-2 pl-2 text-xs text-brand hover:underline">
+                                          + Add volunteer
+                                        </button>
+                                      )
                                     )}
                                   </td>
                                   <td className="py-2">

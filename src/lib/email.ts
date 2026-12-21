@@ -517,3 +517,113 @@ export async function sendWaiverConfirmationEmail(
     `,
   });
 }
+
+function plainToHtml(text: string): string {
+  return esc(text)
+    .split(/\n{2,}/)
+    .map((para) => `<p style="color: #374151; font-size: 15px; line-height: 1.6; margin: 0 0 12px 0;">${para.replace(/\n/g, "<br>")}</p>`)
+    .join("");
+}
+
+/** Organizer → volunteer message. Body is plain text from the organizer, escaped. */
+export async function sendOrganizerMessageEmail(opts: {
+  to: string;
+  orgName: string;
+  orgSlug: string;
+  eventName: string;
+  subject: string;
+  body: string;
+  replyTo?: string;
+}) {
+  const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
+  const manageUrl = volunteerPortalUrl(opts.orgSlug, opts.to, "?tab=shifts");
+  return resend.emails.send({
+    from: `${opts.orgName.replace(/[<>"\r\n]/g, "")} via Volntir <${fromEmail}>`,
+    to: opts.to,
+    replyTo: opts.replyTo,
+    subject: opts.subject,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 20px;">
+        <p style="color: #6B7280; font-size: 13px; margin: 0 0 16px 0;">Message from <strong>${esc(opts.orgName)}</strong> about <strong>${esc(opts.eventName)}</strong></p>
+        ${plainToHtml(opts.body)}
+        <p style="margin: 24px 0 0 0;"><a href="${manageUrl}" style="color: #ea580c; font-size: 14px;">View my shifts</a></p>
+        <p style="color: #9CA3AF; font-size: 12px; margin-top: 24px;">You're receiving this because you signed up to volunteer. Reply to reach the organizer.</p>
+      </div>
+    `,
+  });
+}
+
+/** Day-before reminder for one person's slot (names everyone on their signup). */
+export async function sendShiftReminderEmail(opts: {
+  to: string;
+  names: string[];
+  shiftTitle: string;
+  eventName: string;
+  location?: string | null;
+  orgName: string;
+  orgSlug: string;
+  slotStart: Date;
+  slotEnd: Date;
+}) {
+  const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
+  const manageUrl = volunteerPortalUrl(opts.orgSlug, opts.to, "?tab=shifts");
+  const when = formatSlotTime(opts.slotStart, opts.slotEnd);
+  return resend.emails.send({
+    from: `Volntir <${fromEmail}>`,
+    to: opts.to,
+    subject: `Reminder: ${opts.shiftTitle} — ${opts.eventName}`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 40px 20px;">
+        <h1 style="font-size: 22px; font-weight: bold; color: #111827; margin: 0 0 16px 0;">See you soon!</h1>
+        <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
+          A reminder that ${esc(listNames(opts.names))} ${opts.names.length > 1 ? "are" : "is"} volunteering for <strong>${esc(opts.orgName)}</strong>.
+        </p>
+        <div style="background-color: #F3F4F6; border-radius: 8px; padding: 16px; margin: 20px 0;">
+          <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 6px 0;">${esc(opts.shiftTitle)} · ${esc(opts.eventName)}</p>
+          <p style="color: #374151; font-size: 14px; margin: 0;">${when}</p>
+          ${opts.location ? `<p style="color: #374151; font-size: 14px; margin: 6px 0 0 0;">${esc(opts.location)}</p>` : ""}
+        </div>
+        <p style="color: #6B7280; font-size: 14px;">Can't make it anymore? Please cancel so someone on the waitlist can take your spot.</p>
+        <div style="text-align: center; margin: 24px 0;">
+          <a href="${manageUrl}" style="display: inline-block; background-color: #ea580c; color: white; font-weight: 600; font-size: 15px; padding: 12px 28px; border-radius: 8px; text-decoration: none;">View or Cancel</a>
+        </div>
+      </div>
+    `,
+  });
+}
+
+/** Shift moved to a new time by the organizer. */
+export async function sendShiftRescheduledEmail(opts: {
+  to: string;
+  names: string[];
+  shiftTitle: string;
+  eventName: string;
+  orgName: string;
+  orgSlug: string;
+  oldStart: Date;
+  oldEnd: Date;
+  newStart: Date;
+  newEnd: Date;
+}) {
+  const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@volntir.com";
+  const manageUrl = volunteerPortalUrl(opts.orgSlug, opts.to, "?tab=shifts");
+  return resend.emails.send({
+    from: `Volntir <${fromEmail}>`,
+    to: opts.to,
+    subject: `Time change: ${opts.shiftTitle} — ${opts.eventName}`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 40px 20px;">
+        <h1 style="font-size: 22px; font-weight: bold; color: #111827; margin: 0 0 16px 0;">Your shift time changed</h1>
+        <p style="color: #4B5563; font-size: 15px; line-height: 1.6;">
+          ${esc(opts.orgName)} moved <strong>${esc(opts.shiftTitle)}</strong> (${esc(opts.eventName)}) for ${esc(listNames(opts.names))}.
+        </p>
+        <p style="color: #9CA3AF; font-size: 14px; text-decoration: line-through; margin: 12px 0 4px 0;">${formatSlotTime(opts.oldStart, opts.oldEnd)}</p>
+        <p style="color: #111827; font-size: 15px; font-weight: 600; margin: 0 0 16px 0;">${formatSlotTime(opts.newStart, opts.newEnd)}</p>
+        <p style="color: #6B7280; font-size: 14px;">If the new time doesn't work, please cancel so someone else can take your spot.</p>
+        <div style="text-align: center; margin: 24px 0;">
+          <a href="${manageUrl}" style="display: inline-block; background-color: #ea580c; color: white; font-weight: 600; font-size: 15px; padding: 12px 28px; border-radius: 8px; text-decoration: none;">View or Cancel</a>
+        </div>
+      </div>
+    `,
+  });
+}
