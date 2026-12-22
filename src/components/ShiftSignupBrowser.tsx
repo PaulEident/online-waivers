@@ -17,19 +17,22 @@ type Person = { key: string; label: string };
 
 export default function ShiftSignupBrowser({
   orgId,
-  volunteerName,
-  familyMembers,
+  volunteerName = "",
+  familyMembers = [],
   eventId,
   eventName,
+  readOnly = false,
   onRefreshNeeded,
 }: {
   orgId: string;
   volunteerEmail?: string;
-  volunteerName: string;
-  familyMembers: { firstName: string; lastName: string }[];
+  volunteerName?: string;
+  familyMembers?: { firstName: string; lastName: string }[];
   /** Show only this event's shifts (from the event's volunteer link). */
   eventId?: string;
   eventName?: string;
+  /** Preview for visitors who haven't confirmed their email: no signup controls. */
+  readOnly?: boolean;
   onRefreshNeeded?: () => void;
 }) {
   const [shifts, setShifts] = useState<ShiftData[]>([]);
@@ -132,7 +135,11 @@ export default function ShiftSignupBrowser({
         )}
       </div>
 
-      {eventId && (
+      {readOnly && shifts.length > 0 && (
+        <h2 className="text-lg font-semibold text-gray-900">Available shifts</h2>
+      )}
+
+      {eventId && !readOnly && (
         <div className="flex items-center justify-between text-sm">
           <span className="text-gray-600">
             {showAllEvents ? "Showing all upcoming events" : `Showing shifts for ${eventName || "this event"}`}
@@ -192,7 +199,7 @@ export default function ShiftSignupBrowser({
                           )}
                         </div>
 
-                        {available.length > 0 && (
+                        {!readOnly && available.length > 0 && (
                           <div className="flex flex-col sm:items-end gap-2">
                             {people.length > 1 && (
                               <fieldset className="flex flex-wrap gap-x-4 gap-y-2">

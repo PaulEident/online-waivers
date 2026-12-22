@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { NextRequest } from "next/server";
 import { shortLinkNotFound } from "@/lib/short-link-404";
+import { eventVolunteerPath } from "@/lib/event-links";
 
 // Short volunteer link: /e/ABC123/volunteer → the event's shift signup page.
 export async function GET(
@@ -14,5 +15,5 @@ export async function GET(
     include: { org: { select: { slug: true } } },
   });
   if (!event) return shortLinkNotFound(shortCode);
-  redirect(`/volunteer/${event.org.slug}?event=${encodeURIComponent(event.slug)}`);
+  redirect(eventVolunteerPath(event.org.slug, event.slug));
 }

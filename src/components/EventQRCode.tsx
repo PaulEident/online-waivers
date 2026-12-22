@@ -104,7 +104,7 @@ export default function EventQRCode({ shortCode, eventName, variant = "waiver" }
 
   return (
     <div className="bg-white rounded-lg shadow p-6">
-      <h2 className="text-lg font-bold text-gray-900 mb-1">{variant === "volunteer" ? "Volunteer Signup QR Code" : "QR Code"}</h2>
+      <h2 className="text-lg font-bold text-gray-900 mb-1">{variant === "volunteer" ? "Volunteer Signup QR Code" : "Waiver QR Code"}</h2>
       <p className="text-sm text-gray-500 mb-4">
         {variant === "volunteer"
           ? "Print this for flyers or a sign-up table. Volunteers scan it to pick a shift for this event."

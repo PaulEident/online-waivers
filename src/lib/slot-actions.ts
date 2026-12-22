@@ -175,7 +175,7 @@ export async function deleteShift(shiftId: string) {
   const shift = await prisma.volunteerShift.findUnique({
     where: { id: shiftId },
     include: {
-      event: { select: { orgId: true, id: true, name: true, org: { select: { name: true, slug: true } } } },
+      event: { select: { orgId: true, id: true, name: true, slug: true, org: { select: { name: true, slug: true } } } },
       slots: {
         include: {
           signups: {
@@ -212,7 +212,8 @@ export async function deleteShift(shiftId: string) {
         shift.event.org.name,
         signup.slotStartTime,
         signup.slotEndTime,
-        shift.event.org.slug
+        shift.event.org.slug,
+        shift.event.slug
       );
     } catch (e) {
       console.error("Shift cancellation email error:", e);
@@ -281,7 +282,7 @@ export async function deleteSlot(slotId: string) {
     include: {
       shift: {
         include: {
-          event: { select: { orgId: true, id: true, name: true, org: { select: { name: true, slug: true } } } },
+          event: { select: { orgId: true, id: true, name: true, slug: true, org: { select: { name: true, slug: true } } } },
         },
       },
       signups: {
@@ -312,7 +313,8 @@ export async function deleteSlot(slotId: string) {
         slot.shift.event.org.name,
         slot.startTime,
         slot.endTime,
-        slot.shift.event.org.slug
+        slot.shift.event.org.slug,
+        slot.shift.event.slug
       );
     } catch (e) {
       console.error("Slot cancellation email error:", e);

@@ -15,11 +15,13 @@ interface EventWaiverFormProps {
   showVolntirOptIn?: boolean;
   /** Values from the signed-in user's last waiver. */
   prefill?: Record<string, string>;
+  /** Where to go after signing instead of the thank-you page (e.g. shift signup). */
+  returnPath?: string;
   /** Present only while pre-event RSVP is open. */
   rsvp?: { mode: "OFF" | "OPTIONAL" | "REQUIRED"; slots: { value: string; label: string }[] };
 }
 
-export default function EventWaiverForm({ eventId, renderedTemplate, orgName, showMailchimpOptIn = false, isGuest = false, showVolntirOptIn = false, prefill, rsvp }: EventWaiverFormProps) {
+export default function EventWaiverForm({ eventId, renderedTemplate, orgName, showMailchimpOptIn = false, isGuest = false, showVolntirOptIn = false, prefill, returnPath, rsvp }: EventWaiverFormProps) {
   const [arrivalTime, setArrivalTime] = useState("");
   const showArrival = !!rsvp && rsvp.slots.length > 0;
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
@@ -118,6 +120,7 @@ export default function EventWaiverForm({ eventId, renderedTemplate, orgName, sh
         signatureData,
         electronicConsent,
         turnstileToken: isGuest ? turnstileToken : undefined,
+        next: returnPath,
         arrivalTime: showArrival && arrivalTime ? arrivalTime : null,
         mailchimpOptIn,
         isVolunteer,

@@ -13,6 +13,7 @@ import {
 } from "@/lib/volunteer-actions";
 import MyShiftsList from "./MyShiftsList";
 import ShiftSignupBrowser from "./ShiftSignupBrowser";
+import { eventWaiverPath } from "@/lib/event-links";
 
 interface VolunteerInfo {
   name: string;
@@ -31,7 +32,8 @@ export default function VolunteerTimeClock({
   orgId,
   orgSlug,
   orgName,
-  latestEventSlug,
+  waiverEventSlug,
+  returnPath,
   focusEventId,
   focusEventName,
   initialTab = "browse",
@@ -39,7 +41,11 @@ export default function VolunteerTimeClock({
   orgId: string;
   orgSlug: string;
   orgName: string;
-  latestEventSlug?: string;
+  /** Event whose waiver a volunteer without one should sign. */
+  waiverEventSlug?: string;
+  /** This page's path, so signing the waiver leads back here. */
+  returnPath: string;
+  /** Set on an event's own signup page: shows only its shifts, and no time clock. */
   focusEventId?: string;
   focusEventName?: string;
   initialTab?: "clock" | "shifts" | "browse";
@@ -62,6 +68,9 @@ export default function VolunteerTimeClock({
   const [code, setCode] = useState("");
   const [timeTrackingEnabled, setTimeTrackingEnabled] = useState(true);
   const [shiftsRefreshKey, setShiftsRefreshKey] = useState(0);
+
+  const waiverHref = waiverEventSlug ? eventWaiverPath(orgSlug, waiverEventSlug, returnPath) : null;
+  const showTimeClock = timeTrackingEnabled && !focusEventId;
 
   const loadSession = useCallback(async () => {
     const result = await getVolunteerSession(orgId);
@@ -292,6 +301,15 @@ export default function VolunteerTimeClock({
             </button>
           </div>
           {error && <p role="alert" className="text-red-600 text-sm mt-3">{error}</p>}
+          {waiverHref && (
+            <p className="text-sm text-gray-600 mt-4 pt-4 border-t border-gray-100">
+              Haven&apos;t signed a waiver yet?{" "}
+              <a href={waiverHref} className="text-brand hover:text-brand-hover font-medium underline">
+                Sign the waiver first
+              </a>
+              {" "}and we&apos;ll bring you back here to pick a shift.
+            </p>
+          )}
         </form>
       )}
 
@@ -336,14 +354,19 @@ export default function VolunteerTimeClock({
           <p className="text-gray-900 font-medium">No waiver on file for {email}</p>
           <p className="text-sm text-gray-600 mt-1">Volunteers need a signed waiver before picking shifts.</p>
           <div className="flex flex-wrap gap-4 mt-4">
-            {latestEventSlug && (
-              <a href={`/events/${orgSlug}/${latestEventSlug}`} className="bg-brand text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-brand-hover">
+            {waiverHref && (
+              <a href={waiverHref} className="bg-brand text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-brand-hover">
                 Sign the waiver
               </a>
             )}
             <button onClick={handleSignOut} className="text-sm text-gray-500 underline">Use a different email</button>
           </div>
         </div>
+      )}
+
+      {/* On an event's page, show what's available before asking anyone to sign in */}
+      {focusEventId && phase !== "loading" && phase !== "ready" && (
+        <ShiftSignupBrowser orgId={orgId} eventId={focusEventId} eventName={focusEventName} readOnly />
       )}
 
       {/* Volunteer Found */}
@@ -373,7 +396,7 @@ export default function VolunteerTimeClock({
               [
                 { key: "browse", label: "Browse Shifts" },
                 { key: "shifts", label: "My Shifts" },
-                ...(timeTrackingEnabled ? [{ key: "clock", label: "Time Clock" } as const] : []),
+                ...(showTimeClock ? [{ key: "clock", label: "Time Clock" } as const] : []),
               ] as const
             ).map((tab) => (
               <button

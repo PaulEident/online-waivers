@@ -7,6 +7,8 @@ import EventWaiverForm from "@/components/EventWaiverForm";
 import { renderWaiverTemplate } from "@/lib/waiver-render";
 import { formatEventDate } from "@/lib/dates";
 import { rsvpState, slotKey, formatSlotLabel } from "@/lib/rsvp";
+import { nowFloating } from "@/lib/dates";
+import { eventVolunteerPath, eventWaiverPath, safeReturnPath, withQueryParam } from "@/lib/event-links";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +17,12 @@ export default async function EventWaiverPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string; eventSlug: string }>;
-  searchParams: Promise<{ guest?: string }>;
+  searchParams: Promise<{ guest?: string; next?: string }>;
 }) {
   const { orgSlug, eventSlug } = await params;
-  const { guest } = await searchParams;
+  const { guest, next } = await searchParams;
+  // Set when someone came from shift signup: they go back there after signing.
+  const returnPath = safeReturnPath(next);
   const session = await auth();
   const user = session?.user;
   const isGuest = guest === "true" && !user;
@@ -66,6 +70,14 @@ export default async function EventWaiverPage({
     };
   }
 
+  // Already signed: offer shift signup if the event still has shifts coming up.
+  const upcomingSlots = existingWaiver
+    ? await prisma.volunteerSlot.count({
+        where: { shift: { eventId: event.id }, startTime: { gt: nowFloating(event.org.timezone) } },
+      })
+    : 0;
+  const shiftsPath = returnPath ?? (upcomingSlots > 0 ? eventVolunteerPath(event.org.slug, event.slug) : null);
+
   const rsvp = rsvpState(event, event.org.timezone);
   const rsvpSlots = rsvp.slots.map((d) => ({ value: slotKey(d), label: formatSlotLabel(d) }));
 
@@ -73,7 +85,7 @@ export default async function EventWaiverPage({
   const renderedTemplate = renderWaiverTemplate(event);
 
   // Build participant auth URL with event context
-  const currentPath = `/events/${orgSlug}/${eventSlug}`;
+  const currentPath = eventWaiverPath(orgSlug, eventSlug, returnPath ?? undefined);
   const participantSigninUrl = `/auth/participant/signin?callbackUrl=${encodeURIComponent(currentPath)}&eventName=${encodeURIComponent(event.name)}&orgName=${encodeURIComponent(event.org.name)}&eventDate=${encodeURIComponent(event.date ? formatEventDate(event.date, event.endDate) : "")}`;
 
   return (
@@ -107,6 +119,19 @@ export default async function EventWaiverPage({
         </div>
       )}
 
+      {returnPath && !(user && existingWaiver) && (
+        <div className="max-w-2xl mx-auto px-4 pt-6">
+          <div className="bg-brand-light border border-orange-200 rounded-lg p-4 text-sm text-gray-800">
+            <strong>Volunteering?</strong> Sign the waiver first and we&apos;ll take you back to pick a shift. Already
+            signed?{" "}
+            <Link href={returnPath} className="text-brand hover:text-brand-hover underline">
+              Go back to the shifts
+            </Link>
+            .
+          </div>
+        </div>
+      )}
+
       <div className="max-w-2xl mx-auto px-4 py-8">
         {/* State A: Authenticated user who already signed */}
         {user && existingWaiver ? (
@@ -121,6 +146,16 @@ export default async function EventWaiverPage({
               You signed the waiver for this event on{" "}
               {new Date(existingWaiver.createdAt).toLocaleDateString()}.
             </p>
+            {shiftsPath && (
+              <div className="mb-4">
+                <Link
+                  href={shiftsPath}
+                  className="inline-block px-5 py-2.5 bg-brand hover:bg-brand-hover text-white font-semibold rounded-lg text-sm"
+                >
+                  Pick a Volunteer Shift
+                </Link>
+              </div>
+            )}
             <a
               href="/dashboard"
               className="text-brand hover:text-brand-hover text-sm font-medium underline"
@@ -180,7 +215,7 @@ export default async function EventWaiverPage({
                 Sign In or Create Account
               </Link>
               <Link
-                href={`${currentPath}?guest=true`}
+                href={withQueryParam(currentPath, "guest", "true")}
                 className="text-sm text-gray-400 hover:text-gray-600 transition-colors"
               >
                 Continue without an account
@@ -202,6 +237,7 @@ export default async function EventWaiverPage({
               isGuest={isGuest}
               showVolntirOptIn={!!user && userMarketingOptIn !== true}
               prefill={prefill}
+              returnPath={returnPath ?? undefined}
               rsvp={rsvp.open ? { mode: rsvp.mode, slots: rsvpSlots } : undefined}
             />
           </div>

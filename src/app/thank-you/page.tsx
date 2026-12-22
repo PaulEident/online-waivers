@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { verifyReceiptToken } from "@/lib/volunteer-session";
 import { nowFloating, formatEventDate } from "@/lib/dates";
+import { eventVolunteerPath } from "@/lib/event-links";
 
 export const dynamic = "force-dynamic";
 
@@ -103,7 +104,7 @@ export default async function ThankYouPage({
                 code to confirm it&apos;s you.
               </p>
               <Link
-                href={`/volunteer/${event.org.slug}?event=${encodeURIComponent(event.slug)}`}
+                href={eventVolunteerPath(event.org.slug, event.slug)}
                 className="inline-block mt-3 px-5 py-2.5 bg-brand hover:bg-brand-hover text-white font-semibold rounded-lg text-sm"
               >
                 Pick a Volunteer Shift
